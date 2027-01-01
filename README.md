@@ -73,4 +73,4 @@ O código de cada exemplo fica em `src/main/java/armazenamento/<pacote>`.
 
 ## Origem
 
-Os doze exemplos vieram do [system-design-learning](https://github.com/flaviolovatti/system-design-learning), na reorganização por tema (antes 30, 18, 88, 21, 90, 39, 17, 89, 23, 58, 40 e 66).
+Os doze exemplos vieram do system-design-learning, na reorganização por tema (antes 30, 18, 88, 21, 90, 39, 17, 89, 23, 58, 40 e 66).
