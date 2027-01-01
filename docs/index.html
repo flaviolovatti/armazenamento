@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Caderno de Armazenamento</title>
+<meta name="description" content="Armazenamento de dados em Java puro, em quatro níveis: o motor de armazenamento, transações e consultas, estruturas probabilísticas e guardar em escala. Cada exemplo tem demo executável e página com simulador.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="assets/caderno.css">
+<style>
+.idx-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; }
+.idx-item { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.idx-item:hover { border-color: var(--accent); }
+.idx-item.is-done { border-color: var(--ok); }
+.idx-card { display: flex; flex-direction: column; gap: 6px; padding: 16px 16px 10px; text-decoration: none; color: var(--fg); flex: 1; }
+.idx-card span:last-child { color: var(--muted); font-size: 0.9rem; }
+.done { display: flex; align-items: center; gap: 8px; padding: 8px 16px 12px; font-size: 0.85rem; color: var(--muted); cursor: pointer; }
+.done input { accent-color: var(--ok); width: 16px; height: 16px; margin: 0; }
+.is-done .done { color: var(--ok); }
+.level-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.level-count { font: 600 0.8rem var(--font-mono); color: var(--muted); }
+.level.is-done .level-count { color: var(--ok); }
+.goal { background: var(--accent-soft); border-radius: 10px; padding: 12px 16px; display: flex; flex-direction: column; gap: 6px; max-width: 68ch; }
+.progress { display: flex; flex-direction: column; gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+.progress .bar { height: 10px; }
+.progress .bar > i { background: var(--ok); transition: width .3s; }
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.steps a { font: 500 0.75rem var(--font-mono); color: var(--muted); text-decoration: none; border-top: 3px solid var(--line); padding-top: 6px; }
+.steps a.is-done { color: var(--ok); border-top-color: var(--ok); }
+.ctx { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.ctx > div { border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+</style>
+<body>
+<main>
+<header style="display:flex;flex-direction:column;gap:14px">
+  <span class="eyebrow">armazenamento · 12 exemplos em 4 níveis</span>
+  <h1>Caderno de Armazenamento</h1>
+  <p class="lede">O que acontece entre o INSERT e o disco, e depois: a árvore ou o log que o banco escreve, o que ele faz quando cai no meio, como duas transações convivem, como o plano da consulta é escolhido, as estruturas que respondem "talvez" com poucos bits e as técnicas que guardam petabytes sem perder um objeto. São quatro níveis em ordem, e cada exemplo tem uma demo executável e uma página com simulador, diagramas, limites e perguntas de entrevista.</p>
+  <p>Este caderno faz parte da <a href="https://flaviolovatti.github.io/">Trilha dos cadernos</a>, que diz por onde começar e onde um continua o outro.</p>
+</header>
+
+<section aria-labelledby="prog-h">
+  <span class="eyebrow">Seu progresso</span>
+  <h2 id="prog-h">Estude na ordem dos níveis</h2>
+  <p class="hint">Cada nível usa o que o anterior construiu. Marque "estudado" em cada exemplo: a marcação fica só neste navegador.</p>
+  <div class="progress">
+    <div class="level-head"><b id="prog-text">0 de 12 exemplos estudados</b><button type="button" id="reset" class="hint">limpar</button></div>
+    <div class="bar" role="progressbar" aria-labelledby="prog-text" aria-valuemin="0" aria-valuemax="12" aria-valuenow="0"><i style="width:0%"></i></div>
+    <div class="steps"><a href="#lv1-h">1 · Motor</a><a href="#lv2-h">2 · Transações e consultas</a><a href="#lv3-h">3 · Probabilísticas</a><a href="#lv4-h">4 · Em escala</a></div>
+  </div>
+</section>
+
+<section aria-labelledby="ctx-h">
+  <span class="eyebrow">Antes e depois</span>
+  <h2 id="ctx-h">De onde este caderno parte e para onde ele leva</h2>
+  <div class="ctx">
+    <div><b>Antes de começar</b><ul class="plain"><li><a href="https://flaviolovatti.github.io/design-pattern-learning/architecture/24-repository.html">Repository (design-pattern-learning, 24)</a>: o que a aplicação vê do banco, a interface que esconde tudo o que este caderno mostra por dentro.</li></ul></div>
+    <div><b>Depois deste caderno</b><ul class="plain"><li><a href="https://flaviolovatti.github.io/processamento-de-dados/nivel-2/03-columnar-storage.html">Armazenamento colunar e compressão (processamento-de-dados, 03)</a> e <a href="https://flaviolovatti.github.io/processamento-de-dados/nivel-3/05-change-data-capture.html">Change data capture (CDC) (processamento-de-dados, 05)</a>: o formato por coluna para análise e o log do banco lido para fora.</li><li><a href="https://flaviolovatti.github.io/system-design-learning/partitioning/10-quorum-replication.html">Replicação com quórum (system-design-learning, 10)</a> e <a href="https://flaviolovatti.github.io/system-design-learning/partitioning/29-sharding.html">Sharding e resharding (system-design-learning, 29)</a>: o mesmo dado em muitas máquinas, quando uma não basta.</li></ul></div>
+  </div>
+</section>
+
+<section class="level" data-level="1" aria-labelledby="lv1-h">
+  <div class="level-head">
+    <span class="eyebrow">Nível 1 · 3 exemplos</span>
+    <span class="level-count" aria-live="polite"></span>
+  </div>
+  <h2 id="lv1-h">O motor de armazenamento</h2>
+  <p>Como o banco guarda a linha: atualizar no lugar numa árvore de páginas ou anexar num log e compactar depois, e o registro que deixa voltar depois de um crash.</p>
+  <div class="goal"><b>Ao terminar este nível, você sabe:</b><ul class="plain"><li>explicar por que uma B+tree de três ou quatro níveis basta para bilhões de linhas e quanto custa um split;</li><li>descrever o caminho de escrita e de leitura de uma LSM tree e escolher qual amplificação a compaction paga;</li><li>comparar B+tree e LSM tree por leitura, escrita e espaço;</li><li>aplicar a regra do WAL e as três fases do ARIES para recuperar depois de um crash.</li></ul></div>
+  <div class="idx-grid">
+<div class="idx-item" data-n="01"><a class="idx-card" href="nivel-1/01-btree.html"><span class="eyebrow">01</span><strong>B+tree</strong><span>Páginas de 8 KB e fanout 450: 3 níveis para milhões, 1 leitura por busca; splits, ordem de inserção e ocupação, 100 bytes custando uma página, checkpoint e full page writes, deletes e rebuild, comparação com a LSM.</span></a><label class="done"><input type="checkbox" data-n="01"> estudado</label></div>
+<div class="idx-item" data-n="02"><a class="idx-card" href="nivel-1/02-lsm-tree.html"><span class="eyebrow">02</span><strong>LSM tree</strong><span>WAL, memtable e SSTables imutáveis; leitura do mais novo ao mais antigo com Bloom filters; crash e fsync; size-tiered × leveled; tombstones; LSM × B-tree.</span></a><label class="done"><input type="checkbox" data-n="02"> estudado</label></div>
+<div class="idx-item" data-n="03"><a class="idx-card" href="nivel-1/03-wal-aries-recovery.html"><span class="eyebrow">03</span><strong>WAL e recuperação ARIES</strong><span>Regra WAL e steal/no-steal × force/no-force testados em 40 crashes, as três fases do ARIES (análise, redo, undo com CLRs) passo a passo, checkpoint fuzzy, group commit e a página rasgada com full page writes.</span></a><label class="done"><input type="checkbox" data-n="03"> estudado</label></div>
+  </div>
+</section>
+
+<section class="level" data-level="2" aria-labelledby="lv2-h">
+  <div class="level-head">
+    <span class="eyebrow">Nível 2 · 3 exemplos</span>
+    <span class="level-count" aria-live="polite"></span>
+  </div>
+  <h2 id="lv2-h">Transações e consultas</h2>
+  <p>Com o dado no disco, muita gente lê e escreve ao mesmo tempo e pergunta coisas difíceis: versões para não travar, um planejador que escolhe como buscar e um índice para texto.</p>
+  <div class="goal"><b>Ao terminar este nível, você sabe:</b><ul class="plain"><li>dizer o que cada nível de isolamento evita, inclusive lost update e write skew;</li><li>ler um plano de consulta e explicar de onde vêm as estimativas de linhas;</li><li>escolher o algoritmo de join pelo tamanho das entradas;</li><li>montar um índice invertido e ranquear com BM25.</li></ul></div>
+  <div class="idx-grid">
+<div class="idx-item" data-n="04"><a class="idx-card" href="nivel-2/04-mvcc-isolation.html"><span class="eyebrow">04</span><strong>MVCC e níveis de isolamento</strong><span>Versões com xmin/xmax e snapshots; dirty read, non-repeatable read, fantasma, lost update e write skew em cada nível; SSI; versões mortas e vacuum.</span></a><label class="done"><input type="checkbox" data-n="04"> estudado</label></div>
+<div class="idx-item" data-n="05"><a class="idx-card" href="nivel-2/05-query-optimizer.html"><span class="eyebrow">05</span><strong>Otimizador de consultas (custo, joins, estatísticas)</strong><span>Do SQL ao plano: modelo de custo e o ponto de virada seq × index × bitmap, estatísticas (ndistinct, MCV, histograma) e o erro que se multiplica pelos joins, NL × hash × merge e ordem de joins por programação dinâmica.</span></a><label class="done"><input type="checkbox" data-n="05"> estudado</label></div>
+<div class="idx-item" data-n="06"><a class="idx-card" href="nivel-2/06-inverted-index.html"><span class="eyebrow">06</span><strong>Índice invertido e busca full-text</strong><span>Termo → postings: varredura × índice, análise de texto e o efeito em recall e precisão, AND por galope, frase por posições, TF-IDF × BM25, delta + varint, segmentos com refresh e merge, sharding por documento × por termo.</span></a><label class="done"><input type="checkbox" data-n="06"> estudado</label></div>
+  </div>
+</section>
+
+<section class="level" data-level="3" aria-labelledby="lv3-h">
+  <div class="level-head">
+    <span class="eyebrow">Nível 3 · 3 exemplos</span>
+    <span class="level-count" aria-live="polite"></span>
+  </div>
+  <h2 id="lv3-h">Estruturas probabilísticas</h2>
+  <p>Responder "com certeza não", "quantos distintos" e "quantas vezes" com poucos bytes, trocando exatidão por memória numa taxa que você escolhe.</p>
+  <div class="goal"><b>Ao terminar este nível, você sabe:</b><ul class="plain"><li>dimensionar um Bloom filter pela taxa de falso positivo desejada;</li><li>escolher o cuckoo filter quando é preciso remover;</li><li>estimar distintos com HyperLogLog e frequências com Count-Min Sketch;</li><li>juntar sketches de várias máquinas sem perder a garantia.</li></ul></div>
+  <div class="idx-grid">
+<div class="idx-item" data-n="07"><a class="idx-card" href="nivel-3/07-bloom-filter.html"><span class="eyebrow">07</span><strong>Bloom filter</strong><span>"Com certeza não" ou "talvez" em ~10 bits por elemento: dimensionamento por m, n e k, filtro lotado, disco poupado, counting filter para remover, união por OR.</span></a><label class="done"><input type="checkbox" data-n="07"> estudado</label></div>
+<div class="idx-item" data-n="08"><a class="idx-card" href="nivel-3/08-cuckoo-filter.html"><span class="eyebrow">08</span><strong>Cuckoo filter</strong><span>Fingerprint e dois buckets com partial-key cuckoo hashing, kicks passo a passo, ocupação na primeira falha, falso positivo por bits por chave contra o Bloom, remoção e os dois jeitos de estragar o filtro.</span></a><label class="done"><input type="checkbox" data-n="08"> estudado</label></div>
+<div class="idx-item" data-n="09"><a class="idx-card" href="nivel-3/09-hyperloglog-count-min.html"><span class="eyebrow">09</span><strong>HyperLogLog e Count-Min Sketch</strong><span>Distintos em 12 KB com ~0,8% de erro e merge por máximo; frequência que só superestima, dimensionamento por ε e δ, conservative update e top-k em memória fixa.</span></a><label class="done"><input type="checkbox" data-n="09"> estudado</label></div>
+  </div>
+</section>
+
+<section class="level" data-level="4" aria-labelledby="lv4-h">
+  <div class="level-head">
+    <span class="eyebrow">Nível 4 · 3 exemplos</span>
+    <span class="level-count" aria-live="polite"></span>
+  </div>
+  <h2 id="lv4-h">Guardar em escala sem perder nada</h2>
+  <p>Bytes por nome em muitas máquinas, durabilidade sem triplicar o espaço e a cópia que sobrevive ao DELETE errado, à região que cai e ao ransomware.</p>
+  <div class="goal"><b>Ao terminar este nível, você sabe:</b><ul class="plain"><li>separar metadados de chunks imutáveis e fazer upload multipart;</li><li>comparar replicação e erasure coding em espaço, durabilidade e custo de reparo;</li><li>definir RPO e RTO e explicar por que réplica não é backup;</li><li>restaurar até um instante com cópia completa e log (PITR).</li></ul></div>
+  <div class="idx-grid">
+<div class="idx-item" data-n="10"><a class="idx-card" href="nivel-4/10-object-storage.html"><span class="eyebrow">10</span><strong>Object storage (estilo S3)</strong><span>Metadados separados de chunks imutáveis: escrita atômica pelo commit do metadado, multipart, versões e delete marker, lixo por contagem de referências × mark-and-sweep com carência, dedup por hash, LIST por prefixo e o prefixo quente.</span></a><label class="done"><input type="checkbox" data-n="10"> estudado</label></div>
+<div class="idx-item" data-n="11"><a class="idx-card" href="nivel-4/11-erasure-coding.html"><span class="eyebrow">11</span><strong>Erasure coding × replicação</strong><span>Reed-Solomon de verdade sobre GF(256): quaisquer k de k+m reconstroem; 1,4× contra 3×, durabilidade por cadeia de Markov, reparo que lê k vezes mais, LRC do Azure, cauda de leitura e quente × frio.</span></a><label class="done"><input type="checkbox" data-n="11"> estudado</label></div>
+<div class="idx-item" data-n="12"><a class="idx-card" href="nivel-4/12-backup-disaster-recovery.html"><span class="eyebrow">12</span><strong>Backup e recuperação de desastres</strong><span>RPO × RTO medidos: réplica que copia o DELETE, PITR com cópia + WAL, quatro estratégias × quatro desastres, cofre imutável contra ransomware, retenção × corrupção silenciosa, backup não testado e níveis de DR.</span></a><label class="done"><input type="checkbox" data-n="12"> estudado</label></div>
+  </div>
+</section>
+</main>
+<script>
+(() => {
+  const KEY = 'armazenamento:estudados';
+  const load = () => { try { return new Set(JSON.parse(localStorage.getItem(KEY) || '[]')); } catch (e) { return new Set(); } };
+  const save = s => { try { localStorage.setItem(KEY, JSON.stringify([...s])); } catch (e) {} };
+  let done = load();
+  const total = 12;
+  function render() {
+    document.querySelectorAll('.idx-item').forEach(el => {
+      const on = done.has(el.dataset.n);
+      el.classList.toggle('is-done', on);
+      el.querySelector('input').checked = on;
+    });
+    document.querySelectorAll('.level').forEach(lv => {
+      const items = [...lv.querySelectorAll('.idx-item')];
+      const k = items.filter(el => done.has(el.dataset.n)).length;
+      const complete = k === items.length;
+      lv.classList.toggle('is-done', complete);
+      lv.querySelector('.level-count').textContent = complete ? 'nível concluído' : k + ' de ' + items.length;
+      const step = document.querySelector('.steps a[href="#lv' + lv.dataset.level + '-h"]');
+      if (step) step.classList.toggle('is-done', complete);
+    });
+    const n = [...done].filter(x => document.querySelector('.idx-item[data-n="' + x + '"]')).length;
+    document.getElementById('prog-text').textContent = n + ' de ' + total + ' exemplos estudados';
+    const bar = document.querySelector('.progress .bar');
+    bar.setAttribute('aria-valuenow', n);
+    bar.firstElementChild.style.width = (100 * n / total) + '%';
+  }
+  document.addEventListener('change', ev => {
+    const n = ev.target.dataset && ev.target.dataset.n;
+    if (!n) return;
+    ev.target.checked ? done.add(n) : done.delete(n);
+    save(done); render();
+  });
+  document.getElementById('reset').addEventListener('click', () => { done = new Set(); save(done); render(); });
+  render();
+})();
+</script>
+</body>
+</html>

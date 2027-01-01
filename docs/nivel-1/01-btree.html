@@ -1,0 +1,750 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>B+tree</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+/* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17, 18, 21, 23, 30).
+   Árvore ao vivo no topo (inserir, buscar, apagar, scan); depois páginas → splits → altura → ordem de inserção → escrita → scan → deletes → B+tree × LSM → como o mercado usa → tecnologias e configurações → em produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #1F6FB2;
+  --accent-soft: #DCEAF7;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="text"] {
+  font: 500 0.95rem var(--font-mono); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--fg); width: 6em; max-width: 100%; min-width: 0;
+}
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.treebox { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); overflow-x: auto; padding: 10px; }
+.treebox svg { display: block; height: auto; color: var(--fg); margin: 0 auto; }
+.treebox .pg { fill: var(--surface); stroke: var(--line); stroke-width: 1.3; }
+.treebox .pg.internal { stroke: var(--muted); }
+.treebox .pg.path { stroke: var(--accent); stroke-width: 2.6; }
+.treebox .pg.scan { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+.treebox .pg.split { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 2; }
+.treebox .cell { stroke: var(--line); stroke-width: 1; }
+.treebox .k { font-family: var(--font-mono); font-size: 12px; text-anchor: middle; dominant-baseline: central; fill: currentColor; }
+.treebox .k.hit { fill: var(--ok); font-weight: 700; }
+.treebox .k.free { fill: var(--muted); opacity: .5; }
+.treebox .edge { stroke: var(--muted); stroke-width: 1.1; fill: none; }
+.treebox .edge.path { stroke: var(--accent); stroke-width: 2.2; }
+.treebox .nxt { stroke: var(--accent); stroke-width: 1.2; fill: none; stroke-dasharray: 3 3; }
+.treebox .mk { fill: var(--accent); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.6; }
+svg .dedge { fill: none; stroke: currentColor; stroke-width: 1.4; }
+svg .dedge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .dedge-dash { fill: none; stroke: var(--accent); stroke-width: 1.4; stroke-dasharray: 4 4; }
+svg .mk-d { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="01-btree.html" aria-current="page">01 B+tree</a>
+    <a href="02-lsm-tree.html">02 LSM tree</a>
+    <a href="03-wal-aries-recovery.html">03 WAL e recuperação ARIES</a>
+    <a href="../nivel-2/04-mvcc-isolation.html">04 MVCC e níveis de isolamento</a>
+    <a href="../nivel-2/05-query-optimizer.html">05 Otimizador de consultas (custo, joins, estatísticas)</a>
+    <a href="../nivel-2/06-inverted-index.html">06 Índice invertido e busca full-text</a>
+    <a href="../nivel-3/07-bloom-filter.html">07 Bloom filter</a>
+    <a href="../nivel-3/08-cuckoo-filter.html">08 Cuckoo filter</a>
+    <a href="../nivel-3/09-hyperloglog-count-min.html">09 HyperLogLog e Count-Min Sketch</a>
+    <a href="../nivel-4/10-object-storage.html">10 Object storage (estilo S3)</a>
+    <a href="../nivel-4/11-erasure-coding.html">11 Erasure coding × replicação</a>
+    <a href="../nivel-4/12-backup-disaster-recovery.html">12 Backup e recuperação de desastres</a>
+  </nav>
+  <span class="eyebrow">01 · Nível 1 · Motor</span>
+  <h1>B+tree</h1>
+  <p class="lede">Quase todo banco relacional guarda tabelas e índices numa <strong>B+tree</strong>: uma árvore de páginas de tamanho fixo (8 ou 16 KB), tão larga que três ou quatro níveis bastam para bilhões de linhas. Uma busca lê uma página por nível, e como os níveis de cima cabem na memória, custa uma leitura de disco. Ao contrário da <a href="02-lsm-tree.html">LSM tree</a>, ela atualiza no lugar: acha a página e a muda. Isso deixa leituras e scans diretos, e cobra na escrita, porque mudar 100 bytes regrava uma página inteira.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Uma árvore pequena, ao vivo</h2>
+  <p>Páginas com espaço para poucas chaves, para ver cada split. A árvore começa com as 13 inserções do Cenário 1 da demo, na mesma ordem e com o mesmo algoritmo do Java.</p>
+  <div class="sim">
+    <div class="row">
+      <input type="text" id="key" value="42" inputmode="numeric" aria-label="Chave (número)" autocomplete="off">
+      <button type="button" class="solid" id="ins">Inserir</button>
+      <button type="button" class="solid" id="find">Buscar</button>
+      <button type="button" id="del">Apagar</button>
+      <button type="button" id="scan">Scan de 5 a partir da chave</button>
+    </div>
+    <div class="row">
+      <button type="button" id="rand">10 chaves aleatórias</button>
+      <button type="button" id="seq">10 chaves em sequência</button>
+      <select id="cap" aria-label="Capacidade da página"><option value="3" selected>até 3 chaves por página</option><option value="4">até 4 chaves por página</option><option value="6">até 6 chaves por página</option></select>
+      <button type="button" id="rsplit" aria-pressed="false">Split pela direita</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Busque uma chave e veja o caminho da raiz até a folha.</div>
+    <div class="treebox"><svg id="tree" role="img" aria-label="Árvore B+ com nós internos no topo e folhas encadeadas embaixo."></svg></div>
+    <div class="stats">
+      <div class="stat"><span class="l">altura</span><span class="n" id="sH">—</span></div>
+      <div class="stat"><span class="l">páginas (folhas + internas)</span><span class="n" id="sP">—</span></div>
+      <div class="stat"><span class="l">ocupação das folhas</span><span class="n" id="sF">—</span></div>
+      <div class="stat"><span class="l">páginas lidas na última operação</span><span class="n" id="sR">—</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) busque 35: são 3 páginas, uma por nível. (2) Escolha 6 chaves por página e clique 4 vezes em "10 chaves em sequência": com split ao meio, a ocupação cai para ~52%. Recomece, ligue "split pela direita" e repita: ~88%. (3) Faça um scan de 5 a partir de 30: desce uma vez e anda pelas folhas. (4) Apague várias chaves: as páginas ficam, mais vazias.</p>
+</section>
+
+<section aria-labelledby="pg-h">
+  <span class="eyebrow">A ideia</span>
+  <h2 id="pg-h">Páginas largas, árvore baixa</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 300" role="img" aria-label="B+tree com páginas de 8 KB. A raiz e os nós internos guardam até 450 separadoras e ponteiros. As folhas guardam até 67 linhas cada e apontam para a próxima folha. Uma busca por k000400123 desce raiz, interno e folha: 3 páginas. Raiz e internos ficam no buffer pool; a folha vem do disco.">
+<defs>
+<marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-d" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="b2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<text class="t-accent" x="20" y="22">EM MEMÓRIA (BUFFER POOL)</text>
+<rect class="sbox-acc" x="340" y="34" width="240" height="40" rx="6"/><text class="t-mono" x="460" y="58" text-anchor="middle">raiz · até 450 separadoras</text>
+<rect class="sbox" x="90" y="110" width="200" height="40" rx="6"/><text class="t-mono" x="190" y="134" text-anchor="middle">interno · k000000…</text>
+<rect class="sbox-acc" x="360" y="110" width="200" height="40" rx="6"/><text class="t-mono" x="460" y="134" text-anchor="middle">interno · k000398…</text>
+<rect class="sbox" x="630" y="110" width="200" height="40" rx="6"/><text class="t-mono" x="730" y="134" text-anchor="middle">interno · k000801…</text>
+<path class="dedge" d="M400 74 L 190 108" marker-end="url(#b1)"/><path class="dedge-acc" d="M460 74 L 460 108" marker-end="url(#b2)"/><path class="dedge" d="M520 74 L 730 108" marker-end="url(#b1)"/>
+<line x1="20" y1="172" x2="900" y2="172" stroke="var(--line)"/>
+<text class="t-accent" x="20" y="192">NO DISCO (UMA LEITURA)</text>
+<rect class="sbox" x="230" y="206" width="140" height="44" rx="6"/><text class="t-mono" x="300" y="226" text-anchor="middle">folha</text><text class="t-small" x="300" y="242" text-anchor="middle">≤ 67 linhas</text>
+<rect class="sbox-acc" x="390" y="206" width="140" height="44" rx="6"/><text class="t-mono" x="460" y="226" text-anchor="middle">folha</text><text class="t-small" x="460" y="242" text-anchor="middle">k000400123 ✓</text>
+<rect class="sbox" x="550" y="206" width="140" height="44" rx="6"/><text class="t-mono" x="620" y="226" text-anchor="middle">folha</text><text class="t-small" x="620" y="242" text-anchor="middle">≤ 67 linhas</text>
+<path class="dedge-acc" d="M460 150 L 460 204" marker-end="url(#b2)"/>
+<path class="dedge" d="M420 150 L 300 204" marker-end="url(#b1)"/><path class="dedge" d="M500 150 L 620 204" marker-end="url(#b1)"/>
+<path class="dedge-dash" d="M370 228 L 388 228" marker-end="url(#b2)"/><path class="dedge-dash" d="M530 228 L 548 228" marker-end="url(#b2)"/><path class="dedge-dash" d="M690 228 L 740 228" marker-end="url(#b2)"/><text class="t-small" x="746" y="232">próxima folha…</text>
+<text class="t-small" x="20" y="282">busca = 3 páginas (raiz → interno → folha); só a folha costuma vir do disco · 1 milhão de linhas = 65 internas + 21.438 folhas</text>
+</svg>
+    </div>
+    <figcaption>Os nós internos só guardam separadoras e ponteiros, por isso cabem centenas numa página. As folhas guardam as linhas (ou, num índice secundário, a chave e um ponteiro para a linha) e formam uma lista encadeada em ordem. Como toda busca passa pela raiz e pelos internos, eles ficam no buffer pool, e cada busca acaba custando a leitura de uma folha.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="sp-h">
+  <span class="eyebrow">Saída real do BTreeDemo · Cenário 1</span>
+  <h2 id="sp-h">Split: a árvore cresce pela raiz</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">BPlusTree.java · splitLeaf (resumido)</span>
+<pre><span class="k">private</span> Split splitLeaf(Leaf leaf, <span class="k">boolean</span> atEnd) {
+    Leaf right = <span class="k">new</span> Leaf(nextId++);
+    <span class="c">// ao meio; ou, se inseriu no fim da última</span>
+    <span class="c">// folha, só a chave nova vai para a nova</span>
+    <span class="hl"><span class="k">boolean</span> last = atEnd &amp;&amp; leaf.next == <span class="k">null</span>;</span>
+    <span class="hl"><span class="k">int</span> mid = rightmostSplit &amp;&amp; last</span>
+    <span class="hl">        ? size - 1 : size / 2;</span>
+    moveFrom(leaf, mid, right);   <span class="c">// [mid, fim) → right</span>
+    right.next = leaf.next;       <span class="c">// lista encadeada</span>
+    leaf.next = right;
+    <span class="c">// a 1ª chave da nova sobe para o pai</span>
+    <span class="k">return new</span> Split(right.keys.get(0), right);
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 do BTreeDemo (até 3 chaves por página)</span>
+<pre data-out>  put 50 → cabe na folha
+  put 20 → cabe na folha
+  put 80 → cabe na folha
+  put 10 → 1 split(s), a RAIZ dividiu: altura 2
+      [50]
+      [10 20] [50 80]
+  put 30 → cabe na folha
+  put 60 → cabe na folha
+  put 90 → 1 split(s)
+      [50 80]
+      [10 20 30] [50 60] [80 90]
+  put 40 → 1 split(s)
+      [30 50 80]
+      [10 20] [30 40] [50 60] [80 90]
+  put 70 → cabe na folha
+  put 25 → cabe na folha
+  put 35 → cabe na folha
+  put 45 → 2 split(s), a RAIZ dividiu: altura 3
+      [50]
+      [30 40] [80]
+      [10 20 25] [30 35] [40 45] [50 60 70] [80 90]
+  put 55 → 1 split(s)
+      [50]
+      [30 40] [60 80]
+      [10 20 25] [30 35] [40 45] [50 55] [60 70] [80 90]</pre>
+      <p class="hint">Quando a folha enche, metade vai para uma página nova e a primeira chave dela sobe para o pai. Se o pai enche, ele também divide. Só a raiz dividindo aumenta a altura, então todas as folhas ficam sempre na mesma profundidade.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="h-h">
+  <span class="eyebrow">Saída real do BTreeDemo · Cenário 2</span>
+  <h2 id="h-h">Três níveis para milhões, quatro para bilhões</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Páginas de 8 KB, folhas 70% cheias</th><th>Linhas que cabem</th></tr></thead>
+        <tbody>
+          <tr><td>Altura 2</td><td>14,8 mil</td></tr>
+          <tr class="us"><td>Altura 3</td><td>4,7 milhões</td></tr>
+          <tr><td>Altura 4</td><td>1,5 bilhão</td></tr>
+          <tr><td>Altura 5</td><td>461,8 bilhões</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>1 milhão de linhas (altura 3)</th><th>Leituras de disco por busca</th></tr></thead>
+        <tbody>
+          <tr><td>Sem cache</td><td>3,00</td></tr>
+          <tr class="us"><td>Internas + 1% das folhas no buffer pool</td><td>1,04</td></tr>
+          <tr><td>Internas + 10% das folhas</td><td>0,90</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p>Uma folha guarda 67 linhas de ~120 bytes; um nó interno, 450 ponteiros. Com 1 milhão de linhas, são 21.438 folhas e só 65 páginas internas (0,3% do total). Manter essas 65 páginas na memória custa 520 KB e reduz toda busca a uma leitura de disco. Para 1 bilhão de linhas, a árvore teria um nível a mais, e a busca continuaria lendo uma folha.</p>
+</section>
+
+<section aria-labelledby="o-h">
+  <span class="eyebrow">Saída real do BTreeDemo · Cenário 3</span>
+  <h2 id="o-h">A ordem de inserção muda o tamanho do índice</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>1 milhão de chaves</th><th>Folhas</th><th>Ocupação</th><th>Splits</th></tr></thead>
+      <tbody>
+        <tr><td>Aleatórias (UUID v4, e-mail)</td><td>21.556</td><td>69,2%</td><td>21.618</td></tr>
+        <tr><td>Sequenciais, split ao meio</td><td>29.411</td><td><span class="pill bad">50,7%</span></td><td>29.539</td></tr>
+        <tr class="us"><td>Sequenciais, split pela direita (auto-incremento)</td><td>14.926</td><td><span class="pill ok">100,0%</span></td><td>14.990</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Aleatórias: ~69%</h3><p>Cada split deixa duas folhas pela metade, que vão enchendo aos poucos até o próximo split. Em equilíbrio, a ocupação média tende a ln 2 ≈ 69%. As inserções também caem em páginas espalhadas: o buffer pool precisa de quase todas.</p></div>
+    <div class="note"><h3>Sequenciais com split ao meio: 50%</h3><p>A chave nova é sempre a maior. A folha esquerda de cada split nunca mais recebe nada e fica pela metade para sempre: o índice ocupa o dobro.</p></div>
+    <div class="note"><h3>Split pela direita</h3><p>Ao dividir a última folha por uma inserção no fim, a página velha fica cheia e só a chave nova vai para a nova. O Postgres faz isso (respeitando o fillfactor de 90% dos índices) e o InnoDB enche ~15/16 das páginas em inserções em ordem. Por isso chaves crescentes (auto-incremento, UUID v7) são boas para o índice clusterizado.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="w-h">
+  <span class="eyebrow">Saída real do BTreeDemo · Cenário 4</span>
+  <h2 id="w-h">Mudar 100 bytes custa uma página</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>200 mil atualizações numa tabela de 1 milhão</th><th>Páginas gravadas</th><th>WAL</th><th>Escrita</th></tr></thead>
+      <tbody>
+        <tr><td>Página inteira a cada atualização</td><td>200.001</td><td>25,6 MB</td><td><span class="pill bad">75,7×</span></td></tr>
+        <tr><td>Buffer pool + checkpoint a cada 10 mil</td><td>150.483</td><td>25,6 MB</td><td>57,3×</td></tr>
+        <tr class="us"><td>Buffer pool + checkpoint a cada 100 mil</td><td>33.265</td><td>25,6 MB</td><td>13,6×</td></tr>
+        <tr><td>Idem, com full page writes (Postgres)</td><td>33.265</td><td>285,4 MB</td><td><span class="pill warn">26,0×</span></td></tr>
+        <tr><td>Checkpoint a cada 10 mil, 90% nas mesmas 1% das linhas</td><td>22.640</td><td>25,6 MB</td><td><span class="pill ok">9,6×</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Escrita = (páginas gravadas × 8 KB + WAL) ÷ bytes que mudaram. Gravar a página a cada mudança custa ~76×. O WAL resolve a durabilidade com uma escrita pequena e sequencial, e a página suja fica no buffer pool até o checkpoint. Mas com mudanças espalhadas por 1 milhão de linhas, quase cada uma cai numa página diferente: adiar só ajuda quando várias mudanças se concentram nas mesmas páginas.</p>
+  <div class="notes">
+    <div class="note"><h3>Checkpoint é um botão</h3><p>Mais espaçado, menos páginas gravadas, mas mais WAL para reaplicar depois de um crash (recuperação mais lenta). No Postgres, <code>checkpoint_timeout</code> e <code>max_wal_size</code>; no InnoDB, o tamanho do redo log.</p></div>
+    <div class="note"><h3>Full page writes</h3><p>Se o servidor cai no meio da gravação de uma página de 8 KB, ela pode ficar metade velha, metade nova. O Postgres põe a página inteira no WAL na primeira mudança depois de cada checkpoint, para poder reconstruí-la. O InnoDB resolve o mesmo problema com o doublewrite buffer.</p></div>
+    <div class="note"><h3>Escrita aleatória</h3><p>As páginas gravadas estão espalhadas pelo arquivo. Em HD, isso é caro; em SSD, bem menos, mas ainda gasta o dispositivo mais do que a escrita sequencial de uma LSM.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="sc-h">
+  <span class="eyebrow">Saída real do BTreeDemo · Cenários 5 e 6</span>
+  <h2 id="sc-h">Scans baratos, deletes que não devolvem espaço</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 5 · 1 milhão de linhas, só as internas em cache</span>
+<pre data-out>  scan de 10.000 linhas a partir de k000400000: 220 páginas lidas (45 linhas por página)
+  as mesmas 10 mil linhas, uma busca de cada vez, em ordem aleatória: 7.152 páginas lidas</pre>
+      <p class="hint">Depois de achar a primeira folha, o scan segue o ponteiro "próxima": páginas vizinhas, em ordem. Na LSM tree, o mesmo scan precisa juntar uma fonte por SSTable que cobre o intervalo.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 6 · apagar 70% das linhas, ao acaso</span>
+<pre data-out>  antes:  1.000.000 linhas · 21.465 folhas · ocupação 69,5% · 167,7 MB
+  depois: 300.000 linhas · 21.465 folhas · ocupação 20,9% · 167,7 MB (o arquivo não diminui)
+  rebuild (REINDEX / VACUUM FULL / OPTIMIZE TABLE, folhas 90%): 5.000 folhas · 39,1 MB · altura 3</pre>
+      <p class="hint">Apagar tira a linha da folha, mas a página continua no arquivo e nos scans. O Postgres só reaproveita o espaço em inserções na mesma faixa; o InnoDB junta páginas abaixo de 50% (MERGE_THRESHOLD). Para devolver espaço de verdade: REINDEX, VACUUM FULL ou OPTIMIZE TABLE, que reconstroem a árvore de baixo para cima.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="vs-h">
+  <span class="eyebrow">Saída real do BTreeDemo · Cenário 7</span>
+  <h2 id="vs-h">B+tree × LSM tree, com a mesma carga</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>200 mil escritas em 20 mil chaves (carga do <a href="02-lsm-tree.html">LSM tree (02)</a>)</th><th>B+tree</th><th>LSM (leveled)</th></tr></thead>
+        <tbody>
+          <tr><td>Escrita (sem o WAL)</td><td><span class="pill ok">2,0×</span></td><td>5,9×</td></tr>
+          <tr><td>Espaço (disco ÷ dados vivos)</td><td>1,0×</td><td>1,2×</td></tr>
+          <tr><td>Leituras de disco por busca</td><td>1,00</td><td>1,00</td></tr>
+          <tr><td>Scan de 100 chaves lê</td><td>3 folhas</td><td>2 SSTables</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Aqui a B+tree escreveu menos</h3><p>A tabela inteira tem ~300 páginas, e as 10 mil escritas entre dois checkpoints caem nas mesmas páginas, gravadas uma vez por checkpoint. Numa tabela grande com mudanças espalhadas (cenário 4), cada mudança custa uma página: 57×. Qual estrutura escreve menos depende do tamanho dos dados e do padrão de acesso.</p></div>
+      <div class="note"><h3>O tipo de escrita importa</h3><p>A B+tree grava páginas espalhadas (escrita aleatória). A LSM reescreve mais bytes na compaction, mas em arquivos inteiros, sequenciais, sem ler antes de escrever.</p></div>
+      <div class="note"><h3>Espaço</h3><p>1,0× porque as 20 mil chaves entraram em ordem (folhas cheias). Com chaves aleatórias, as folhas ficariam a ~69%, ou ~1,45×.</p></div>
+    </div>
+  </div>
+  <p>Na prática: B+tree para cargas com muita leitura, scans e transações que atualizam linhas existentes (bancos relacionais, com <a href="../nivel-2/04-mvcc-isolation.html">MVCC</a> por cima). LSM para muita escrita de dados novos, séries temporais e chave-valor em escala. A tabela de comparação completa está no <a href="02-lsm-tree.html">exemplo 02</a>.</p>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">No mundo real</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos amplamente documentados, ligados aos cenários do demo. Detalhes de versão mudam; o raciocínio é o que importa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Bayer e McCreight (1970–72) · Comer (1979)</span><h3>Um nó do tamanho de um bloco de disco</h3>
+      <p><b>Problema:</b> indexar arquivos grandes num disco em que o custo é o número de blocos lidos, não o de comparações.</p>
+      <p><b>Escolha:</b> a B-tree de Bayer e McCreight faz cada nó ocupar um bloco e guardar muitas chaves, e mantém a árvore balanceada com splits que sobem até a raiz. O artigo "The Ubiquitous B-Tree", de Comer, mostrou em 1979 que a variante com valores só nas folhas (a B+tree) já era o padrão dos sistemas da época.</p>
+      <p><b>Trade-off:</b> é o cenário 2: com páginas de 8 KB, o fanout é 450, e 1 milhão de linhas cabe em altura 3; 1,5 bilhão, em altura 4. O preço é gravar uma página inteira para mudar poucos bytes (cenário 4).</p></div>
+    <div class="case"><span class="who">MySQL InnoDB · SQL Server</span><h3>A tabela é o índice da chave primária</h3>
+      <p><b>Problema:</b> buscar a linha inteira pela chave primária sem um segundo salto.</p>
+      <p><b>Escolha:</b> no InnoDB a tabela é uma B+tree pela chave primária (índice clusterizado), em páginas de 16 KB, com as linhas nas folhas. Cada índice secundário guarda a chave primária como ponteiro, então buscar por ele desce duas árvores. O SQL Server faz o mesmo quando a tabela tem um índice clusterizado.</p>
+      <p><b>Trade-off:</b> a escolha da chave primária vira decisão de armazenamento. Chaves aleatórias (UUID v4) deixam as folhas ~69% cheias e espalham as inserções (cenário 3); chaves crescentes (auto-incremento, UUID v7 da RFC 9562, Snowflake) inserem sempre no fim. E uma chave primária longa engorda todos os índices secundários.</p></div>
+    <div class="case"><span class="who">PostgreSQL · nbtree</span><h3>Heap sem ordem, índices que apontam para ele</h3>
+      <p><b>Problema:</b> com MVCC, cada UPDATE cria uma versão nova da linha; atualizar todos os índices a cada versão sairia caro.</p>
+      <p><b>Escolha:</b> as linhas ficam num heap sem ordem e cada índice é uma B+tree de páginas de 8 KB (o desenho de Lehman e Yao, com ponteiro para a página da direita para busca concorrente). Atualizações HOT não tocam nos índices quando nenhuma coluna indexada muda; a versão 11 trouxe <code>INCLUDE</code> para índices de cobertura, e a 13, deduplicação de chaves repetidas nas folhas.</p>
+      <p><b>Trade-off:</b> toda busca por índice ainda precisa visitar o heap para saber se a versão é visível, a menos que o visibility map diga que a página inteira está visível (index-only scan). Isso depende do vacuum em dia (<a href="../nivel-2/04-mvcc-isolation.html">exemplo 04</a>).</p></div>
+    <div class="case"><span class="who">SQLite</span><h3>Um arquivo, uma B-tree por tabela e por índice</h3>
+      <p><b>Problema:</b> um banco embutido, num arquivo só, sem servidor.</p>
+      <p><b>Escolha:</b> cada tabela é uma B+tree pela <code>rowid</code> e cada índice é outra B-tree no mesmo arquivo, com páginas de 4 KB por padrão. Tabelas <code>WITHOUT ROWID</code> passam a ser ordenadas pela chave primária, como o índice clusterizado do InnoDB.</p>
+      <p><b>Trade-off:</b> apagar linhas libera páginas dentro do arquivo, mas o arquivo só diminui com <code>VACUUM</code> (cenário 6). Com a <code>rowid</code> crescente, as inserções vão para a última página, o caso "split pela direita" do cenário 3.</p></div>
+    <div class="case"><span class="who">LMDB · BoltDB/bbolt (etcd)</span><h3>Copy-on-write: nunca mudar uma página no lugar</h3>
+      <p><b>Problema:</b> leitores sem lock e recuperação sem WAL depois de uma queda.</p>
+      <p><b>Escolha:</b> cada transação de escrita copia as páginas do caminho até a raiz e troca a raiz no commit. Quem já estava lendo continua vendo a raiz antiga, e uma queda no meio deixa a raiz anterior intacta. O etcd guarda seus dados no bbolt, um fork do BoltDB.</p>
+      <p><b>Trade-off:</b> só um escritor por vez, e cada commit grava a altura da árvore em páginas. Páginas liberadas voltam para uma lista livre, mas o arquivo não encolhe: o etcd tem um <code>defrag</code> explícito e uma cota de tamanho, o mesmo problema do cenário 6.</p></div>
+    <div class="case"><span class="who">MongoDB · WiredTiger</span><h3>B-tree com páginas comprimidas</h3>
+      <p><b>Problema:</b> documentos e índices grandes, com o disco e a memória como gargalo.</p>
+      <p><b>Escolha:</b> o WiredTiger, motor padrão do MongoDB desde a 3.2, usa B-trees cujas páginas em memória têm um formato diferente do de disco: no disco, as páginas das coleções são comprimidas (snappy por padrão) e os índices usam compressão de prefixo.</p>
+      <p><b>Trade-off:</b> menos bytes por página gravada e mais dados no cache, em troca de CPU para comprimir e descomprimir. A amplificação do cenário 4 cai em bytes, mas continua sendo "uma página por mudança espalhada".</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. O <code>fillfactor</code> de tabela e o vacuum estão no <a href="../nivel-2/04-mvcc-isolation.html">exemplo 04</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>MySQL InnoDB</td><td class="param"><code>innodb_page_size</code></td><td>tamanho de página de toda a instância; define o fanout (cenário 2)</td><td>16 KB</td><td>só pode ser escolhido ao inicializar a instância; não dá para mudar depois</td></tr>
+      <tr><td>MySQL InnoDB</td><td class="param"><code>innodb_fill_factor</code></td><td>quanto de cada página fica ocupado quando o índice é construído em ordem (CREATE INDEX, rebuild)</td><td>100 (deixa 1/16 livre nas páginas do índice clusterizado)</td><td>achar que vale para as inserções normais: só afeta a construção ordenada do índice</td></tr>
+      <tr><td>MySQL</td><td class="param"><code>UUID_TO_BIN(uuid, 1)</code></td><td>guarda o UUID em 16 bytes; o segundo argumento reordena as partes de tempo de um UUID v1 para ficar crescente</td><td>sem reordenar</td><td>guardar UUID como texto de 36 caracteres: engorda o índice clusterizado e todos os secundários</td></tr>
+      <tr><td>MySQL InnoDB</td><td class="param"><code>OPTIMIZE TABLE</code> · <code>ALTER TABLE … FORCE</code></td><td>reconstrói a tabela e os índices com as páginas cheias (cenário 6)</td><td>—</td><td>precisa de espaço para uma cópia da tabela; rodar sem conferir disco livre</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>fillfactor</code> (índice B-tree)</td><td>quanto de cada folha é ocupado na construção do índice, deixando folga para inserções no meio</td><td>90</td><td>baixar sem motivo em índice de chave crescente, que só insere no fim e não precisa de folga</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>CREATE INDEX CONCURRENTLY</code></td><td>cria o índice sem bloquear escritas na tabela</td><td>sem <code>CONCURRENTLY</code>, bloqueia escritas</td><td>não roda dentro de transação, e se falhar deixa um índice <code>INVALID</code> que precisa ser apagado</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>REINDEX CONCURRENTLY</code></td><td>reconstrói um índice inchado sem bloquear escritas (12+)</td><td>—</td><td>precisa de espaço para as duas cópias durante a troca</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>INCLUDE (…)</code></td><td>colunas extras nas folhas para index-only scan, sem fazer parte da chave (11+)</td><td>—</td><td>esperar index-only scan numa tabela muito atualizada sem vacuum: o visibility map manda ler o heap</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>deduplicate_items</code></td><td>guarda chaves repetidas uma vez com a lista de linhas, nas folhas (13+)</td><td>on</td><td>índice migrado com <code>pg_upgrade</code> de versão antiga só ganha deduplicação depois de um <code>REINDEX</code></td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>pgstatindex()</code> (pgstattuple)</td><td>mostra densidade das folhas e fragmentação de um índice</td><td>extensão opcional</td><td>rodar em horário de pico: lê o índice inteiro</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>random_page_cost</code></td><td>custo que o planejador atribui a ler uma página fora de ordem, contra 1 da leitura sequencial</td><td>4</td><td>deixar 4 em SSD: o planejador subestima o índice e prefere varrer a tabela</td></tr>
+      <tr><td>SQLite</td><td class="param"><code>PRAGMA page_size</code> · <code>WITHOUT ROWID</code></td><td>tamanho de página do arquivo; tabela ordenada pela chave primária em vez da <code>rowid</code></td><td>4096 bytes · com <code>rowid</code></td><td>mudar o <code>page_size</code> de um banco existente só vale depois de um <code>VACUUM</code></td></tr>
+      <tr><td>MongoDB WiredTiger</td><td class="param"><code>blockCompressor</code> · <code>prefixCompression</code></td><td>compressão das páginas de coleção e de prefixo nas páginas de índice</td><td>snappy · ligada</td><td>medir só o tamanho em disco: a compressão custa CPU em cada página lida do disco</td></tr>
+      <tr><td>etcd (bbolt)</td><td class="param"><code>--quota-backend-bytes</code> · <code>etcdctl defrag</code></td><td>teto do arquivo da B+tree copy-on-write e compactação explícita do arquivo</td><td>2 GB</td><td>compactar o histórico e esperar o arquivo diminuir: sem <code>defrag</code>, o espaço só volta para a lista livre</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Escolha a chave primária pelo índice</h3><p>Curta e crescente sempre que possível. No InnoDB ela vai em todo índice secundário; aleatória, ela deixa as folhas a 69% e precisa de quase todas as páginas na memória (cenário 3). Se o identificador público tem que ser aleatório, ele pode ser uma coluna única à parte.</p></div>
+    <div class="note"><h3>Cada índice cobra na escrita</h3><p>Uma mudança espalhada custa uma página por índice tocado (cenário 4: 57,3× com checkpoint a cada 10 mil). Revise os índices sem uso, por exemplo com <code>idx_scan = 0</code> em <code>pg_stat_user_indexes</code> no Postgres ou <code>sys.schema_unused_indexes</code> no MySQL, antes de criar outro.</p></div>
+    <div class="note"><h3>Índice composto: igualdade antes de intervalo</h3><p>Um índice em (a, b, c) serve consultas que fixam a, a e b, ou a, b e c, mas não as que só filtram por b. Coloque primeiro as colunas comparadas por igualdade e por último a de intervalo ou ordenação.</p></div>
+    <div class="note"><h3>Meça o inchaço e reconstrua online</h3><p>Depois de apagar 70% das linhas, o índice continua com 167,7 MB e 20,9% de ocupação (cenário 6). Acompanhe a densidade das folhas e reconstrua com <code>REINDEX CONCURRENTLY</code> ou um rebuild online, conferindo o disco livre.</p></div>
+    <div class="note"><h3>Crie índices sem parar a escrita</h3><p>Em tabela grande, <code>CREATE INDEX</code> comum trava as escritas pelo tempo da construção. Use a forma concorrente ou online, acompanhe o progresso e trate a falha (índice inválido) no procedimento.</p></div>
+    <div class="note"><h3>Memória para as páginas internas e as folhas quentes</h3><p>As páginas internas são 0,3% do índice e todas as buscas passam por elas (cenário 2). Com elas em cache, uma busca custa uma leitura de disco. Dimensione a memória pelo conjunto de folhas quentes, não pelo tamanho da tabela.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Por que bancos usam B+tree e não árvore binária?</summary>
+    <p>Porque o custo é ler páginas do disco, não comparar chaves. Uma página de 8 KB comporta centenas de chaves: no cenário 2, fanout 450 nos nós internos e 67 linhas por folha, e 1 milhão de linhas cabe em altura 3. Uma árvore binária balanceada teria altura ~20 para o mesmo milhão, com uma leitura por nível.</p>
+    <p class="fu"><b>Follow-up:</b> "E se tudo couber em memória?" Mesmo assim a página larga ajuda: menos ponteiros seguidos, melhor uso do cache da CPU. Árvores em memória costumam usar nós largos pelo mesmo motivo.</p>
+    <p class="pit"><b>Erro comum:</b> falar de complexidade O(log n) sem dizer a base: o que importa é log na base do fanout, em páginas lidas.</p></details>
+  <details><summary>Qual a diferença entre B-tree e B+tree?</summary>
+    <p>Na B+tree, só as folhas guardam valores, e elas são encadeadas em ordem. Os nós internos guardam só separadoras, então cabem mais por página (árvore mais baixa), e um scan de intervalo anda pelas folhas sem voltar a subir: no cenário 5, 10 mil linhas em sequência leem 220 páginas.</p>
+    <p class="fu"><b>Follow-up:</b> "A B-tree clássica tem alguma vantagem?" Uma busca pode parar num nó interno se a chave estiver lá. Na prática, o fanout maior e o scan pelas folhas fazem a B+tree ganhar, e é ela que os bancos chamam de "B-tree".</p>
+    <p class="pit"><b>Erro comum:</b> dizer que a B+tree guarda cada chave uma vez só: as separadoras dos nós internos repetem chaves que também estão nas folhas.</p></details>
+  <details><summary>O que é um split de página e quando a árvore cresce?</summary>
+    <p>Quando uma página enche, metade das entradas vai para uma página nova e uma separadora sobe para o pai. Se o pai enche, ele também divide. A altura só aumenta quando a raiz divide (cenário 1, no <code>put 10</code> e no <code>put 45</code>), por isso todas as folhas ficam sempre na mesma profundidade.</p>
+    <p class="fu"><b>Follow-up:</b> "E o inverso, quando apaga?" Na teoria, páginas com pouca ocupação se juntam com a vizinha. Muitos bancos não juntam de forma agressiva: a página meio vazia fica, e o espaço é reaproveitado por inserções na mesma faixa (cenário 6).</p>
+    <p class="pit"><b>Erro comum:</b> dizer que a árvore precisa ser "rebalanceada" de tempos em tempos, como uma árvore binária: o balanceamento vem do split, a cada inserção.</p></details>
+  <details><summary>O que é índice clusterizado e índice secundário?</summary>
+    <p>No clusterizado, as folhas guardam as linhas inteiras, na ordem da chave (InnoDB pela chave primária). O secundário guarda a chave do índice e um ponteiro: no InnoDB, a chave primária; no Postgres, a posição da linha no heap. Buscar pelo secundário é descer duas estruturas.</p>
+    <p class="fu"><b>Follow-up:</b> "Quantos índices clusterizados uma tabela pode ter?" Um, porque as linhas só podem estar fisicamente numa ordem. O Postgres não tem clusterizado mantido; o comando <code>CLUSTER</code> reordena o heap uma vez e a ordem se perde com as escritas seguintes.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que no InnoDB uma chave primária de 36 bytes vai junto em cada entrada de cada índice secundário.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Por que UUID aleatório como chave primária é ruim no MySQL?</summary>
+    <p>No InnoDB a tabela é ordenada pela chave primária. Chaves aleatórias inserem em páginas espalhadas: no cenário 3, 21.618 splits e folhas a 69,2%, contra 14.990 splits e 100% com chave crescente e split pela direita. Pior: toda página pode receber a próxima inserção, então o buffer pool precisa de quase todas.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o identificador precisa ser imprevisível?" Use UUID v7 ou outro identificador ordenado por tempo como chave, ou mantenha uma chave primária crescente e o UUID público como coluna única à parte.</p>
+    <p class="pit"><b>Erro comum:</b> trocar para chave sequencial com split ao meio e achar que resolveu: no cenário 3, isso deixa as folhas a 50,7%. O ganho vem de o banco dividir a última página de outro jeito.</p></details>
+  <details><summary>Como uma B+tree garante durabilidade sem gravar cada página a cada mudança?</summary>
+    <p>Com um WAL: cada mudança vira um registro pequeno, gravado em sequência com fsync no commit; as páginas sujas ficam na memória e vão para o disco no checkpoint. No cenário 4, gravar a página a cada atualização custa 75,7×; com checkpoint a cada 100 mil, 13,6×. Depois de uma queda, o banco reaplica o WAL desde o último checkpoint.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a página for gravada pela metade?" O Postgres põe a página inteira no WAL na primeira mudança depois de cada checkpoint (full page writes): no cenário 4, o WAL vai de 25,6 MB para 285,4 MB. O InnoDB resolve o mesmo problema com o doublewrite buffer.</p>
+    <p class="pit"><b>Erro comum:</b> espaçar os checkpoints sem limite: a escrita cai, mas a recuperação depois de uma queda fica mais longa.</p></details>
+  <details><summary>Como escolher a ordem das colunas de um índice composto?</summary>
+    <p>O índice está ordenado pela primeira coluna, depois pela segunda dentro dela, e assim por diante. Ele serve qualquer prefixo: (cliente, data) responde "pedidos do cliente X entre duas datas" lendo uma faixa contínua de folhas, como o scan do cenário 5. Com (data, cliente), a mesma consulta lê todos os clientes no intervalo.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a consulta filtra só por data?" O índice (cliente, data) não ajuda, ou ajuda pouco; aí vale um índice próprio por data, pesando o custo de escrita de mais um índice.</p>
+    <p class="pit"><b>Erro comum:</b> pôr primeiro a coluna "mais seletiva" sem olhar as consultas: o que manda é igualdade antes de intervalo e quais prefixos as consultas usam.</p></details>
+  <details><summary>O que é um índice de cobertura (covering index)?</summary>
+    <p>Um índice que tem todas as colunas que a consulta precisa, de modo que ela nem visita a tabela. No InnoDB, qualquer secundário cobre as colunas dele mais a chave primária; no Postgres, <code>INCLUDE</code> acrescenta colunas nas folhas sem fazer parte da chave, e o plano aparece como index-only scan.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que o index-only scan do Postgres às vezes lê o heap mesmo assim?" Porque a visibilidade fica no heap: só as páginas marcadas como totalmente visíveis no visibility map dispensam a visita, e isso depende do vacuum (<a href="../nivel-2/04-mvcc-isolation.html">exemplo 04</a>).</p>
+    <p class="pit"><b>Erro comum:</b> cobrir tudo com índices largos: cada coluna a mais engorda as folhas, baixa o fanout e encarece a escrita.</p></details>
+  <details><summary>Apaguei 70% das linhas. Por que o arquivo continua do mesmo tamanho?</summary>
+    <p>Porque as páginas meio vazias continuam no arquivo: no cenário 6, depois de apagar 700 mil linhas, o índice tem as mesmas 21.465 folhas, 167,7 MB e 20,9% de ocupação. O espaço é reaproveitado por inserções na mesma faixa de chaves, mas o arquivo não encolhe sozinho.</p>
+    <p class="fu"><b>Follow-up:</b> "Como recuperar o espaço?" Reconstruindo de baixo para cima a partir das linhas em ordem: no cenário 6, 5.000 folhas e 39,1 MB, com folhas a 90%. <code>REINDEX CONCURRENTLY</code>, <code>VACUUM FULL</code> ou <code>OPTIMIZE TABLE</code>, conforme o banco, e de preferência a forma que não trava a tabela.</p>
+    <p class="pit"><b>Erro comum:</b> rodar a reconstrução com o disco quase cheio: ela precisa de espaço para a cópia nova antes de soltar a velha.</p></details>
+  <details><summary>B+tree ou LSM tree?</summary>
+    <p>B+tree: leitura pontual e scan diretos, atualização no lugar, bom para transações e muita leitura. LSM: escrita sequencial e alta vazão de inserção, com compaction e leituras que podem tocar várias tabelas. Qual escreve menos depende do tamanho e do padrão: no cenário 7, numa tabela pequena com escritas concentradas, a B+tree escreve 2,0× contra 5,9× da LSM; numa tabela grande com mudanças espalhadas, a B+tree vai a 57,3× (cenário 4).</p>
+    <p class="fu"><b>Follow-up:</b> "E o tipo de escrita?" A B+tree grava páginas espalhadas; a LSM grava arquivos inteiros em sequência, o que importa em disco rotativo e no desgaste de SSD. A comparação completa está no <a href="02-lsm-tree.html">exemplo 02</a>.</p>
+    <p class="pit"><b>Erro comum:</b> responder "LSM é para escrita, B-tree para leitura" sem números nem padrão de acesso.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>A tabela vai de 1 milhão para 1 bilhão de linhas. Quantas leituras de disco custa uma busca?</summary>
+    <p>Quase as mesmas. Com fanout 450, a árvore passa de altura 3 para 4 (cenário 2: até 1,5 bilhão em altura 4, com folhas 70% cheias). As páginas internas são cerca de 0,3% do total e ficam em memória, então a busca continua custando uma leitura: a folha.</p>
+    <p class="fu"><b>Follow-up:</b> "E se as páginas internas não couberem em memória?" Aí cada nível fora do cache é uma leitura a mais. Para 1 bilhão de linhas, 0,3% ainda é pouca memória comparada com a tabela; o que costuma faltar é espaço para as folhas quentes.</p>
+    <p class="pit"><b>Erro comum:</b> calcular a altura com árvore binária (log₂ de 1 bilhão ≈ 30) e concluir que índices param de funcionar em tabelas grandes.</p></details>
+  <details><summary>Trocamos a chave primária para UUID e as inserções ficaram lentas. Por quê?</summary>
+    <p>Com chave crescente, todas as inserções vão para a última folha, que fica em memória. Com UUID v4, cada inserção cai numa folha qualquer: mais splits (cenário 3), folhas a 69% e, quando a tabela passa do tamanho do buffer pool, quase toda inserção lê uma página do disco antes de escrever.</p>
+    <p class="fu"><b>Follow-up:</b> "E os índices secundários?" Também crescem: no InnoDB, cada entrada carrega a chave primária, então um UUID de 16 bytes (ou 36, em texto) no lugar de um inteiro de 8 aumenta todos eles.</p>
+    <p class="pit"><b>Erro comum:</b> aumentar a memória e achar que resolveu: adia o problema até a tabela crescer de novo.</p></details>
+  <details><summary>Existe um índice na coluna, mas a consulta não usa. O que você verifica?</summary>
+    <p>Primeiro, se a consulta pode usar: função ou conversão na coluna (<code>lower(email)</code>, comparação entre tipos diferentes) impede o uso do índice comum, e um índice composto só serve prefixos. Depois, se o planejador acha que não vale: se a consulta traz uma fração grande da tabela, ler o heap em sequência sai mais barato que milhares de saltos (cenário 5: 220 páginas em ordem contra 7.152 em saltos).</p>
+    <p class="fu"><b>Follow-up:</b> "E se o planejador estiver errado?" Confira estatísticas desatualizadas (<code>ANALYZE</code>) e, em SSD, o <code>random_page_cost</code> de 4, que faz o Postgres superestimar o custo do índice.</p>
+    <p class="pit"><b>Erro comum:</b> forçar o índice com hint sem olhar o plano com <code>EXPLAIN ANALYZE</code>: às vezes a varredura é mesmo a melhor escolha.</p></details>
+  <details><summary>Como criar um índice numa tabela de 500 GB em produção?</summary>
+    <p>Com a forma que não trava escritas: <code>CREATE INDEX CONCURRENTLY</code> no Postgres, DDL online no InnoDB. Antes, confira disco livre para o índice novo e a carga de I/O que a construção vai gerar; durante, acompanhe o progresso; depois, confira se o índice ficou válido e se o plano passou a usá-lo.</p>
+    <p class="fu"><b>Follow-up:</b> "E se falhar no meio?" No Postgres sobra um índice <code>INVALID</code> que ocupa espaço e cobra nas escritas: apague e tente de novo. Por isso o procedimento precisa de um passo de verificação, não só do comando.</p>
+    <p class="pit"><b>Erro comum:</b> rodar <code>CREATE INDEX</code> comum numa migração automática no deploy e travar as escritas da tabela até ele terminar.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: páginas de 8 KB nos cenários 2 a 7, chaves sintéticas com semente fixa, 1 milhão de linhas nos cenários 2 a 6, 200 mil atualizações de 100 bytes no cenário 4, buffer pool e checkpoints simulados (sem disco real), e no cenário 7 a mesma carga do <a href="02-lsm-tree.html">exemplo 02</a> (200 mil escritas em 20 mil chaves). Nada é medido em tempo; a saída do demo é a mesma em toda execução.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/armazenamento/btree/BTreeDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=01</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const INITIAL = [50, 20, 80, 10, 30, 60, 90, 40, 70, 25, 35, 45, 55];
+  let cap, rightmost, root, nextId, reads, hl, splitIds;
+
+  // ---------- B+tree: o mesmo algoritmo do BPlusTree.java (folha e interno com a mesma capacidade aqui) ----------
+  const leaf = () => ({ id: nextId++, leaf: true, keys: [], next: null });
+  const internal = () => ({ id: nextId++, leaf: false, keys: [], children: [] });
+  const lower = (arr, k) => { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (arr[m] < k) lo = m + 1; else hi = m; } return lo; };
+  const childIndex = (n, k) => { const i = lower(n.keys, k); return i < n.keys.length && n.keys[i] === k ? i + 1 : i; };
+
+  function insert(n, k) {
+    reads.push(n.id);
+    if (n.leaf) {
+      const i = lower(n.keys, k);
+      if (n.keys[i] === k) return null;
+      n.keys.splice(i, 0, k);
+      return n.keys.length > cap ? splitLeaf(n, i === n.keys.length - 1) : null;
+    }
+    const c = childIndex(n, k), s = insert(n.children[c], k);
+    if (!s) return null;
+    n.keys.splice(c, 0, s.sep); n.children.splice(c + 1, 0, s.right);
+    return n.keys.length > cap ? splitInternal(n) : null;
+  }
+  function splitLeaf(n, atEnd) {
+    const r = leaf(), mid = rightmost && atEnd && !n.next ? n.keys.length - 1 : Math.floor(n.keys.length / 2);
+    r.keys = n.keys.splice(mid); r.next = n.next; n.next = r;
+    splitIds.push(n.id, r.id);
+    return { sep: r.keys[0], right: r };
+  }
+  function splitInternal(n) {
+    const r = internal(), mid = Math.floor(n.keys.length / 2), up = n.keys[mid];
+    r.keys = n.keys.splice(mid + 1); n.keys.splice(mid); r.children = n.children.splice(mid + 1);
+    splitIds.push(n.id, r.id);
+    return { sep: up, right: r };
+  }
+  function put(k) {
+    const before = splitIds.length;
+    const s = insert(root, k);
+    if (s) { const nr = internal(); nr.keys = [s.sep]; nr.children = [root, s.right]; root = nr; splitIds.push(nr.id); }
+    return (splitIds.length - before) > 0;
+  }
+  function findLeaf(k) { let n = root; reads.push(n.id); while (!n.leaf) { n = n.children[childIndex(n, k)]; reads.push(n.id); } return n; }
+  const height = () => { let h = 1, n = root; while (!n.leaf) { n = n.children[0]; h++; } return h; };
+  function leaves() { let n = root; while (!n.leaf) n = n.children[0]; const out = []; for (; n; n = n.next) out.push(n); return out; }
+  function countPages(n) { return n.leaf ? 1 : 1 + n.children.reduce((s, c) => s + countPages(c), 0); }
+
+  function reset() {
+    cap = +$("cap").value; root = leaf(); nextId = 1; splitIds = []; reads = []; hl = null;
+    INITIAL.forEach(k => put(k));
+    splitIds = []; reads = [];
+    say("idle", "Busque uma chave e veja o caminho da raiz até a folha.");
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+
+  // ---------- desenho ----------
+  const CELL = 30, H = 30, GAP = 14, LEVEL_GAP = 62;
+  function render() {
+    const levels = []; let cur = [root];
+    while (cur.length) { levels.push(cur); cur = cur.flatMap(n => n.leaf ? [] : n.children); }
+    const lv = levels[levels.length - 1], w = (n) => Math.max(cap, 1) * CELL, pos = new Map();
+    let x = 10;
+    lv.forEach(n => { pos.set(n.id, x); x += w(n) + GAP; });
+    for (let i = levels.length - 2; i >= 0; i--) levels[i].forEach(n => {
+      const a = pos.get(n.children[0].id), b = pos.get(n.children[n.children.length - 1].id) + w(n.children[n.children.length - 1]);
+      pos.set(n.id, (a + b) / 2 - w(n) / 2);
+    });
+    const minX = Math.min(...pos.values()), shift = minX < 10 ? 10 - minX : 0;
+    const W = Math.max(...[...pos.entries()].map(([id, px]) => px + cap * CELL)) + shift + 10, Ht = levels.length * (H + LEVEL_GAP) - LEVEL_GAP + 20;
+    let s = `<defs><marker id="nx" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker></defs>`;
+    const pathSet = new Set(hl && hl.path || []), scanSet = new Set(hl && hl.scan || []), splitSet = new Set(hl && hl.split || []);
+    levels.forEach((row, li) => row.forEach(n => {
+      if (n.leaf) return;
+      const y = 10 + li * (H + LEVEL_GAP);
+      n.children.forEach((c, ci) => {
+        const cx = pos.get(c.id) + shift + w(c) / 2, px = pos.get(n.id) + shift + Math.min(ci, cap) * CELL;
+        s += `<path class="edge ${pathSet.has(n.id) && pathSet.has(c.id) ? "path" : ""}" d="M${px} ${y + H} L ${cx} ${y + H + LEVEL_GAP}"/>`;
+      });
+    }));
+    levels.forEach((row, li) => row.forEach(n => {
+      const y = 10 + li * (H + LEVEL_GAP), px = pos.get(n.id) + shift;
+      const cls = ["pg", n.leaf ? "" : "internal", pathSet.has(n.id) ? "path" : "", scanSet.has(n.id) ? "scan" : "", splitSet.has(n.id) ? "split" : ""].join(" ");
+      s += `<rect class="${cls}" x="${px}" y="${y}" width="${w(n)}" height="${H}" rx="5"/>`;
+      for (let i = 0; i < cap; i++) {
+        if (i) s += `<line class="cell" x1="${px + i * CELL}" y1="${y + 4}" x2="${px + i * CELL}" y2="${y + H - 4}"/>`;
+        const k = n.keys[i], hit = hl && hl.hit === k && n.leaf;
+        s += `<text class="k ${k === undefined ? "free" : hit ? "hit" : ""}" x="${px + i * CELL + CELL / 2}" y="${y + H / 2}">${k === undefined ? "·" : k}</text>`;
+      }
+      if (n.leaf && n.next) { const nx = pos.get(n.next.id) + shift; s += `<path class="nxt" d="M${px + w(n)} ${y + H / 2} L ${nx - 1} ${y + H / 2}" marker-end="url(#nx)"/>`; }
+    }));
+    const svg = $("tree");
+    svg.setAttribute("viewBox", `0 0 ${W} ${Ht}`); svg.setAttribute("width", W); svg.innerHTML = s;
+    const ls = leaves(), entries = ls.reduce((a, l) => a + l.keys.length, 0);
+    $("sH").textContent = height();
+    $("sP").textContent = `${countPages(root)} (${ls.length} + ${countPages(root) - ls.length})`;
+    $("sF").textContent = Math.round(100 * entries / (ls.length * cap)) + "%";
+    $("sR").textContent = hl && hl.reads != null ? hl.reads : "—";
+  }
+
+  const readKey = () => { const v = parseInt($("key").value, 10); return Number.isFinite(v) && v >= 0 && v <= 999 ? v : null; };
+  $("ins").addEventListener("click", () => {
+    const k = readKey(); if (k == null) return say("bad", "Use um número de 0 a 999.");
+    reads = []; splitIds = [];
+    const exists = findLeaf(k).keys.includes(k); reads = [];
+    if (exists) { hl = null; render(); return say("idle", `${k} já está na árvore.`); }
+    const h0 = height(), split = put(k);
+    hl = { path: [], split: splitIds.slice(), hit: k, reads: reads.length };
+    say(split ? "warn" : "ok", split ? `Inserir ${k} encheu uma página: <b>split</b>${height() > h0 ? " até a raiz, e a árvore ganhou um nível" : ""}. Páginas em amarelo foram divididas ou criadas.` : `${k} coube na folha: 1 página modificada.`);
+    render();
+  });
+  $("find").addEventListener("click", () => {
+    const k = readKey(); if (k == null) return say("bad", "Use um número de 0 a 999.");
+    reads = []; const l = findLeaf(k), found = l.keys.includes(k);
+    hl = { path: reads.slice(), hit: found ? k : null, reads: reads.length };
+    say(found ? "ok" : "idle", `Busca por ${k}: ${reads.length} páginas (uma por nível) → ${found ? "<b>achou</b> na folha" : "não está na folha onde deveria estar: não existe"}.`);
+    render();
+  });
+  $("del").addEventListener("click", () => {
+    const k = readKey(); if (k == null) return;
+    reads = []; const l = findLeaf(k), i = l.keys.indexOf(k);
+    if (i < 0) { hl = { path: reads.slice(), reads: reads.length }; render(); return say("idle", `${k} não existe.`); }
+    l.keys.splice(i, 1);
+    hl = { path: reads.slice(), reads: reads.length };
+    say("warn", `${k} apagada da folha. A página continua no arquivo${l.keys.length ? "" : ", agora vazia"}: o espaço só volta num rebuild.`);
+    render();
+  });
+  $("scan").addEventListener("click", () => {
+    const k = readKey(); if (k == null) return;
+    reads = []; let l = findLeaf(k); const path = reads.slice(), scanned = [l.id], got = [];
+    let i = lower(l.keys, k);
+    while (l && got.length < 5) { for (; i < l.keys.length && got.length < 5; i++) got.push(l.keys[i]); l = l.next; i = 0; if (l && got.length < 5) scanned.push(l.id); }
+    hl = { path, scan: scanned, reads: path.length + scanned.length - 1 };
+    say("ok", `Scan de 5 a partir de ${k}: [${got.join(", ")}]. Desceu ${path.length} páginas e andou por ${scanned.length} folha(s) pela lista encadeada.`);
+    render();
+  });
+  function bulk(seq) {
+    let max = Math.max(...leaves().flatMap(l => l.keys), 0), added = 0, splitsN = 0;
+    splitIds = [];
+    while (added < 10) {
+      const k = seq ? ++max : Math.floor(Math.random() * 1000);
+      if (k > 999) break;
+      reads = []; if (findLeaf(k).keys.includes(k)) continue;
+      if (put(k)) splitsN++;
+      added++;
+    }
+    hl = { split: splitIds.slice() };
+    say(splitsN ? "warn" : "ok", `${added} chaves ${seq ? "em sequência" : "aleatórias"}, ${splitsN} inserção(ões) com split. Veja a ocupação das folhas.`);
+    render();
+  }
+  $("rand").addEventListener("click", () => bulk(false));
+  $("seq").addEventListener("click", () => bulk(true));
+  $("cap").addEventListener("change", reset);
+  $("rsplit").addEventListener("click", (e) => { rightmost = !rightmost; e.currentTarget.setAttribute("aria-pressed", String(rightmost)); say("idle", rightmost ? "Split pela direita ligado: inserir depois da última chave da última folha abre uma página nova, sem dividir a cheia." : "Split ao meio: toda página cheia é dividida em duas metades."); });
+  $("reset").addEventListener("click", reset);
+  $("key").addEventListener("keydown", (e) => { if (e.key === "Enter") $("find").click(); });
+  rightmost = false;
+  reset();
+  // para testes automatizados
+  window.btreeSim = { keysByLevel() { const out = []; let cur = [root]; while (cur.length) { out.push(cur.map(n => "[" + n.keys.join(" ") + "]").join(" ")); cur = cur.flatMap(n => n.leaf ? [] : n.children); } return out; } };
+})();
+</script>

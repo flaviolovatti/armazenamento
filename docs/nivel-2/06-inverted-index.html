@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Índice Invertido</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+/* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17, 18, 21, 23, 30, 39).
+   Mini buscador ao vivo no topo; depois texto → índice → varredura × índice → análise → AND/OR/frase → ranking → compressão → segmentos → sharding → como o mercado usa → tecnologias e configurações → em produção → entrevista → rodando o exemplo. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #1F6FB2;
+  --accent-soft: #DCEAF7;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --mark: #FBE7A6;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --mark: #5A4710; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --mark: #5A4710; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="text"] {
+  font: 500 0.95rem var(--font-mono); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--fg); min-width: 0; flex: 1 1 200px; max-width: 100%;
+}
+select { font: 500 0.88rem var(--font-body); padding: 7px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--fg); max-width: 100%; min-width: 0; }
+.panes { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .panes { grid-template-columns: minmax(0, 1fr); } }
+.pane { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pane h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.pane h3 span { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); font-weight: 400; }
+.results { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.results li { background: var(--bg); border-radius: 8px; padding: 6px 10px; font-size: 0.86rem; display: flex; flex-direction: column; gap: 2px; }
+.results li .meta { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.results li mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 2px; }
+.results li.miss { opacity: 0.45; }
+.dict { font-family: var(--font-mono); font-size: 0.74rem; display: flex; flex-direction: column; gap: 3px; max-height: 22em; overflow-y: auto; }
+.dict div { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); gap: 6px; padding: 2px 6px; border-radius: 5px; }
+.dict div.q { background: var(--accent-soft); }
+.dict div span:last-child { overflow-wrap: anywhere; color: var(--muted); }
+.dict div.q span:last-child { color: var(--fg); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+.chipline { font-family: var(--font-mono); font-size: 0.76rem; color: var(--muted); overflow-wrap: anywhere; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.4; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+.formula { font-family: var(--font-mono); font-size: 0.92rem; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; overflow-x: auto; }
+.formula span { color: var(--muted); font-family: var(--font-body); font-size: 0.85rem; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+table.nw td { white-space: nowrap; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="../nivel-1/01-btree.html">01 B+tree</a>
+    <a href="../nivel-1/02-lsm-tree.html">02 LSM tree</a>
+    <a href="../nivel-1/03-wal-aries-recovery.html">03 WAL e recuperação ARIES</a>
+    <a href="04-mvcc-isolation.html">04 MVCC e níveis de isolamento</a>
+    <a href="05-query-optimizer.html">05 Otimizador de consultas (custo, joins, estatísticas)</a>
+    <a href="06-inverted-index.html" aria-current="page">06 Índice invertido e busca full-text</a>
+    <a href="../nivel-3/07-bloom-filter.html">07 Bloom filter</a>
+    <a href="../nivel-3/08-cuckoo-filter.html">08 Cuckoo filter</a>
+    <a href="../nivel-3/09-hyperloglog-count-min.html">09 HyperLogLog e Count-Min Sketch</a>
+    <a href="../nivel-4/10-object-storage.html">10 Object storage (estilo S3)</a>
+    <a href="../nivel-4/11-erasure-coding.html">11 Erasure coding × replicação</a>
+    <a href="../nivel-4/12-backup-disaster-recovery.html">12 Backup e recuperação de desastres</a>
+  </nav>
+  <span class="eyebrow">06 · Nível 2 · Transações e consultas</span>
+  <h1>Índice invertido e busca full-text</h1>
+  <p class="lede">Um banco responde bem "qual é o pedido 42?". Uma busca precisa responder "quais documentos falam de <em>taxa de juros</em>?", entre milhões, em milissegundos, e na ordem certa. A estrutura por trás do Lucene, do Elasticsearch e do <code>tsvector</code> do Postgres é o <strong>índice invertido</strong>: em vez de guardar "documento → palavras", guarda "palavra → documentos". Uma busca lê só as listas das palavras da consulta, e a parte difícil passa a ser outra: decidir o que conta como a mesma palavra e em que ordem mostrar os resultados.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Um buscador pequeno, ao vivo</h2>
+  <p>Dez documentos curtos. Ligue e desligue cada etapa da análise de texto, troque o tipo de consulta e o ranking, e veja o dicionário e as postings mudarem. O analisador é o mesmo do Java.</p>
+  <div class="sim">
+    <div>
+      <span class="group-label">Análise de texto (vale para o índice e para a consulta)</span>
+      <div class="row">
+        <button type="button" data-opt="lower" aria-pressed="true">minúsculas</button>
+        <button type="button" data-opt="fold" aria-pressed="true">tirar acentos</button>
+        <button type="button" data-opt="stop" aria-pressed="true">stopwords</button>
+        <button type="button" data-opt="stem" aria-pressed="true">stemming</button>
+      </div>
+    </div>
+    <div>
+      <span class="group-label">Consulta</span>
+      <div class="row">
+        <input type="text" id="q" value="taxa de juros" aria-label="Consulta" autocomplete="off" spellcheck="false">
+        <select id="mode" aria-label="Tipo de consulta"><option value="or">OR (qualquer termo)</option><option value="and">AND (todos os termos)</option><option value="phrase">frase exata</option></select>
+        <select id="rank" aria-label="Ranking"><option value="bm25">BM25</option><option value="tfidf">TF-IDF</option></select>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button type="button" data-try="cartões">cartões</button>
+        <button type="button" data-try="Cartão">Cartão</button>
+        <button type="button" data-try="país">país</button>
+        <button type="button" data-try="banco de dados">banco de dados</button>
+        <button type="button" data-try="dados de banco">dados de banco</button>
+      </div>
+    </div>
+    <div>
+      <span class="group-label">Adicionar documento</span>
+      <div class="row">
+        <input type="text" id="newdoc" value="Pagamento com cartão parcelado tem juros?" aria-label="Texto do documento" autocomplete="off">
+        <button type="button" class="solid" id="add">Indexar</button>
+        <button type="button" id="reset">Recomeçar</button>
+      </div>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite"></div>
+    <div class="chipline" id="qterms"></div>
+    <div class="panes">
+      <div class="pane"><h3>Resultados <span id="resInfo"></span></h3><ul class="results" id="results"></ul></div>
+      <div class="pane"><h3>Dicionário → postings <span id="dictInfo"></span></h3><div class="dict" id="dict"></div></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">varredura: termos lidos</span><span class="n" id="sScan">—</span></div>
+      <div class="stat"><span class="l">índice: postings lidas</span><span class="n" id="sPost">—</span></div>
+      <div class="stat"><span class="l">termos no dicionário</span><span class="n" id="sTerms">—</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) busque <code>Cartão</code> e desligue "minúsculas" e depois "tirar acentos": os documentos com "cartão" no meio da frase e "cartao" sem acento somem. (2) Busque <code>país</code> com tudo ligado: o d5 ("Meus pais viajaram") casa, porque sem acento "país" e "pais" são o mesmo termo. (3) Troque para TF-IDF: o d6, que só repete "juros", sobe para o topo. (4) Compare <code>banco de dados</code> e <code>dados de banco</code> em modo frase e em modo AND.</p>
+</section>
+
+<section aria-labelledby="idx-h">
+  <span class="eyebrow">Saída real do InvertedIndexDemo · Cenário 1</span>
+  <h2 id="idx-h">Do texto às postings</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 250" role="img" aria-label="Um documento passa pelo analisador: tokenizar, minúsculas, tirar acentos, descartar stopwords e stemming, gerando termos com posição. Cada termo entra no dicionário, que aponta para a lista de postings: documento, frequência e posições, ordenada por documento.">
+<defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-soft" x="20" y="30" width="300" height="56" rx="8"/><text class="t-small" x="32" y="50">d1</text><text class="t-mono" x="32" y="72">"Cartão de crédito com taxa de juros alta."</text>
+<line class="edge" x1="170" y1="86" x2="170" y2="112" marker-end="url(#a1)"/>
+<rect class="sbox" x="20" y="114" width="300" height="110" rx="8"/><text class="t-title" x="32" y="136">analisador</text>
+<text class="t-small" x="32" y="156">tokenizar · minúsculas · tirar acentos</text><text class="t-small" x="32" y="174">stopwords (de, com) · stemming (juros → juro)</text>
+<text class="t-mono" x="32" y="200">cartao@0 credito@2 taxa@4</text><text class="t-mono" x="32" y="216">juro@6 alta@7</text>
+<line class="edge-acc" x1="320" y1="170" x2="368" y2="170" marker-end="url(#a2)"/>
+<text class="t-accent" x="380" y="26">DICIONÁRIO</text><text class="t-accent" x="570" y="26">POSTINGS: DOC:TF [POSIÇÕES]</text>
+<rect class="sbox-acc" x="370" y="40" width="150" height="190" rx="8"/>
+<text class="t-mono" x="384" y="66">banco</text><text class="t-mono" x="384" y="92">cartao</text><text class="t-mono" x="384" y="118">credito</text><text class="t-mono" x="384" y="144">dado</text><text class="t-mono" x="384" y="170">juro</text><text class="t-mono" x="384" y="196">taxa</text><text class="t-small" x="384" y="220">… 13 termos</text>
+<line class="edge" x1="520" y1="62" x2="568" y2="62" marker-end="url(#a1)"/><text class="t-mono" x="574" y="66">d0:1[1]  d2:1[0]</text>
+<line class="edge" x1="520" y1="88" x2="568" y2="88" marker-end="url(#a1)"/><text class="t-mono" x="574" y="92">d0:1[6]  d1:1[0]  d2:1[4]</text>
+<line class="edge" x1="520" y1="114" x2="568" y2="114" marker-end="url(#a1)"/><text class="t-mono" x="574" y="118">d1:1[2]</text>
+<line class="edge" x1="520" y1="140" x2="568" y2="140" marker-end="url(#a1)"/><text class="t-mono" x="574" y="144">d0:1[3]  d3:1[3]</text>
+<line class="edge-acc" x1="520" y1="166" x2="568" y2="166" marker-end="url(#a2)"/><text class="t-mono" x="574" y="170">d1:1[6]  d2:1[2]</text>
+<line class="edge" x1="520" y1="192" x2="568" y2="192" marker-end="url(#a1)"/><text class="t-mono" x="574" y="196">d1:1[4]</text>
+<text class="t-small" x="574" y="226">busca por "juros" = analisar "juros" → juro → ler 1 lista</text>
+</svg>
+    </div>
+    <figcaption>Cada documento vira uma lista de termos com posição. O índice guarda, para cada termo, os documentos onde ele aparece, ordenados por id, com quantas vezes (tf) e em que posições. Buscar é analisar a consulta com o mesmo analisador e ler as listas dos termos dela.</figcaption>
+  </figure>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 do InvertedIndexDemo</span>
+<pre data-out>  d0  "O banco de dados guarda os cartões."          → banco@1 dado@3 guarda@4 cartao@6
+  d1  "Cartão de crédito com taxa de juros alta."    → cartao@0 credito@2 taxa@4 juro@6 alta@7
+  d2  "Bancos cobram juros do cartão."               → banco@0 cobram@1 juro@2 cartao@4</pre>
+<pre data-out>    cartao     → d0:1[6] d1:1[0] d2:1[4]
+    cobram     → d2:1[1]
+    consulta   → d3:1[6]
+    credito    → d1:1[2]
+    dado       → d0:1[3] d3:1[3]
+    guarda     → d0:1[4]
+    indice     → d3:1[4]
+    juro       → d1:1[6] d2:1[2]</pre>
+      <p class="hint">"cartões", "Cartão" e "cartão" viram o mesmo termo, <code>cartao</code>. As stopwords somem, mas as posições pulam por elas: em d0, "dado" está na posição 3 porque "de" ocupava a 2.</p>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">InvertedIndex.java · add</span>
+<pre>List&lt;Token&gt; toks = analyzer.analyze(text);
+Map&lt;String, List&lt;Integer&gt;&gt; pos = <span class="k">new</span> HashMap&lt;&gt;();
+<span class="k">for</span> (Token tk : toks)
+    pos.computeIfAbsent(tk.term(), k -&gt; <span class="k">new</span> ArrayList&lt;&gt;())
+       .add(tk.position());
+<span class="k">for</span> (var e : pos.entrySet())
+    <span class="hl">dict.computeIfAbsent(e.getKey(), k -&gt; <span class="k">new</span> Postings())</span>
+        .add(doc, toArray(e.getValue()));   <span class="c">// doc crescente</span></pre>
+      <p class="hint">Como os documentos chegam com id crescente, cada lista já nasce ordenada. É isso que torna a interseção e a compressão baratas.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="scan-h">
+  <span class="eyebrow">Saída real do InvertedIndexDemo · Cenário 2</span>
+  <h2 id="scan-h">Varredura × índice</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>20 mil documentos, 1,16 milhão de termos</th><th>Docs que casam</th><th>Varredura: termos lidos</th><th>Índice: postings lidas</th><th>Varredura ÷ índice</th></tr></thead>
+      <tbody>
+        <tr><td>museu</td><td>1.986</td><td>1.075.065</td><td>1.986</td><td>541×</td></tr>
+        <tr><td>ônibus</td><td>3.959</td><td>972.014</td><td>3.959</td><td>246×</td></tr>
+        <tr><td>juros</td><td>4.319</td><td>958.731</td><td>4.319</td><td>222×</td></tr>
+        <tr class="us"><td>banco</td><td>9.444</td><td>707.507</td><td>9.444</td><td>75×</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A varredura lê quase todo o texto qualquer que seja a consulta (ela para no primeiro acerto de cada documento, por isso lê menos quando o termo é comum). O índice lê só a lista do termo: o custo depende de quantos documentos casam, não do tamanho do acervo. O corpus sintético tem 13.066 termos distintos: cerca de 100 palavras comuns por assunto e uma cauda longa de palavras raras, como num acervo real. O trabalho é contado em itens lidos, não em tempo, então a saída é a mesma em qualquer máquina: para "museu", a varredura lê 541 vezes mais itens que o índice.</p>
+</section>
+
+<section aria-labelledby="an-h">
+  <span class="eyebrow">Saída real do InvertedIndexDemo · Cenário 3</span>
+  <h2 id="an-h">Análise de texto: recall × precisão</h2>
+  <p>O gerador do corpus sabe qual palavra de dicionário (lema) usou em cada documento, então dá para medir, para cada configuração do analisador, quantos documentos relevantes a busca acha (recall) e quantos dos achados são relevantes (precisão).</p>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>"Cartões" (7.170 relevantes)</th><th>Termo</th><th>Casaram</th><th>Recall</th><th>Precisão</th></tr></thead>
+        <tbody>
+          <tr><td>Texto exato</td><td>Cartões</td><td>1.143</td><td><span class="pill bad">15,9%</span></td><td>100%</td></tr>
+          <tr><td>+ minúsculas</td><td>cartões</td><td>4.700</td><td>65,6%</td><td>100%</td></tr>
+          <tr><td>+ sem acento</td><td>cartoes</td><td>4.914</td><td>68,5%</td><td>100%</td></tr>
+          <tr><td>+ stopwords</td><td>cartoes</td><td>4.914</td><td>68,5%</td><td>100%</td></tr>
+          <tr class="us"><td>+ stemming</td><td>cartao</td><td>7.170</td><td><span class="pill ok">100%</span></td><td>100%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>"país" (6.329 relevantes)</th><th>Termo</th><th>Casaram</th><th>Recall</th><th>Precisão</th></tr></thead>
+        <tbody>
+          <tr><td>Texto exato</td><td>país</td><td>4.006</td><td>63,3%</td><td>100%</td></tr>
+          <tr><td>+ minúsculas</td><td>país</td><td>4.303</td><td>68,0%</td><td>100%</td></tr>
+          <tr><td>+ sem acento</td><td>pais</td><td>6.047</td><td>77,2%</td><td><span class="pill warn">80,8%</span></td></tr>
+          <tr><td>+ stopwords</td><td>pais</td><td>6.047</td><td>77,2%</td><td>80,8%</td></tr>
+          <tr class="us"><td>+ stemming</td><td>pai</td><td>7.683</td><td>80,3%</td><td><span class="pill bad">66,1%</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>Cada etapa traz recall</h3><p>"Cartões" exato só acha quem escreveu com C maiúsculo e no plural. Minúsculas trazem o meio das frases, tirar acentos traz o "cartao" digitado às pressas, e o stemming junta singular e plural: de 15,9% para 100%. Para "aplicação", o mesmo caminho vai de 69,6% a 100%.</p></div>
+    <div class="note"><h3>E pode custar precisão</h3><p>Sem acento, "país" vira "pais", que também é o plural de "pai": 19% dos achados passam a ser sobre família. O stemmer leve ainda erra para os dois lados: "país" vira "pai" e casa com pai, enquanto "países" vira "pais" e não casa com país.</p></div>
+    <div class="note"><h3>Na prática</h3><p>Analisadores de verdade são por idioma (o <code>portuguese</code> do Elasticsearch usa um stemmer mais cuidadoso), e é comum indexar o mesmo campo duas vezes: um analisado, para recall, e um exato, para dar mais peso a quem casa a palavra como foi escrita.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="bool-h">
+  <span class="eyebrow">Saída real do InvertedIndexDemo · Cenário 4</span>
+  <h2 id="bool-h">AND, OR e frase</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Consulta</th><th>Docs</th></tr></thead>
+        <tbody>
+          <tr><td>banco OR dados</td><td>10.360</td></tr>
+          <tr><td>banco AND dados</td><td>4.513</td></tr>
+          <tr class="us"><td>"banco de dados" (frase)</td><td>3.475</td></tr>
+          <tr><td>"dados de banco" (frase)</td><td>2.403</td></tr>
+          <tr><td>"cartão de crédito" (frase)</td><td>3.172</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">InvertedIndex.java · phrase</span>
+<pre><span class="c">// 1. AND dos termos (só esses docs podem ter a frase)</span>
+<span class="k">int</span>[] cand = and(termos, <span class="k">true</span>).docs();
+<span class="c">// 2. termo k precisa estar na posição início + deslocamento</span>
+<span class="k">int</span> want = s + (qt.get(k).position() - base);
+<span class="hl">ok = Arrays.binarySearch(posicoesDoTermo, want) &gt;= 0;</span></pre>
+      <p class="hint">"banco de dados" exige "dado" duas posições depois de "banco": o "de" saiu do índice, mas a posição dele contou. Por isso a frase invertida, "dados de banco", acha outros documentos.</p>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Interseção (AND)</th><th>df(a)</th><th>df(b)</th><th>Resultado</th><th>Comparações merge</th><th>Comparações galope</th></tr></thead>
+      <tbody>
+        <tr class="us"><td>calica AND banco</td><td>20</td><td>9.444</td><td>10</td><td>9.267</td><td><span class="pill ok">338</span></td></tr>
+        <tr><td>vitora AND banco</td><td>305</td><td>9.444</td><td>154</td><td>9.578</td><td><span class="pill ok">2.923</span></td></tr>
+        <tr><td>museu AND banco</td><td>1.986</td><td>9.444</td><td>611</td><td>10.818</td><td>9.953</td></tr>
+        <tr><td>juros AND taxa</td><td>4.319</td><td>4.603</td><td>3.502</td><td>5.420</td><td><span class="pill bad">9.724</span></td></tr>
+        <tr><td>banco AND dados</td><td>9.444</td><td>5.429</td><td>4.513</td><td>10.359</td><td><span class="pill bad">15.514</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>AND é interseção de listas ordenadas. O merge anda nas duas listas e custa a soma dos tamanhos. O galope pega cada documento da lista curta e salta na longa de 1, 2, 4, 8… posições, terminando com uma busca binária: com um termo raro e um comum, 338 comparações em vez de 9.267. Com listas de tamanho parecido, perde, porque cada salto custa comparações. Motores reais combinam os dois: o Lucene percorre a lista mais rara e manda a outra "avançar até o doc X", usando skip lists.</p>
+</section>
+
+<section aria-labelledby="rk-h">
+  <span class="eyebrow">Saída real do InvertedIndexDemo · Cenário 5</span>
+  <h2 id="rk-h">Ranking: TF-IDF × BM25</h2>
+  <div class="formula">
+    <div>TF-IDF:  Σ tf · ln(N / df) <span>  linear no tf: cada repetição vale o mesmo</span></div>
+    <div>BM25:    Σ idf · tf · (k1 + 1) / (tf + k1 · (1 − b + b · len / len_médio)) <span>  k1 = 1,2 · b = 0,75</span></div>
+  </div>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>"taxa de juros" · 5.421 candidatos</th><th>TF-IDF</th><th>BM25</th></tr></thead>
+      <tbody>
+        <tr><td>1º</td><td><span class="pill bad">SPAM</span> taxa 0 · juro 61 · 65 termos</td><td>d621 taxa 6 · juro 5 · 22 termos</td></tr>
+        <tr><td>2º</td><td>d11668 taxa 30 · juro 24 · 301 termos</td><td>d16213 taxa 14 · juro 16 · 113 termos</td></tr>
+        <tr><td>3º</td><td>d8300 taxa 29 · juro 24 · 230 termos</td><td>d14618 taxa 11 · juro 8 · 64 termos</td></tr>
+        <tr><td>4º</td><td>d1535 taxa 30 · juro 15 · 286 termos</td><td>d3171 taxa 10 · juro 12 · 82 termos</td></tr>
+        <tr><td>5º</td><td>d1486 taxa 21 · juro 23 · 289 termos</td><td>d8300 taxa 29 · juro 24 · 230 termos</td></tr>
+        <tr class="us"><td>Doc que só repete "juros" 61 vezes</td><td>1º</td><td>3.443º</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Com o tf linear, quem repete mais ganha, e documentos longos ganham só por terem mais palavras: o topo do TF-IDF é feito de textos de 230 a 300 termos e de um documento de spam que nem tem a palavra "taxa". O BM25 satura o tf (a terceira ocorrência vale bastante, a sexagésima quase nada) e normaliza pelo tamanho: o topo passa a ser de documentos curtos e focados nos dois termos. É o ranking padrão do Lucene desde a versão 6, e do Elasticsearch e do OpenSearch.</p>
+</section>
+
+<section aria-labelledby="cp-h">
+  <span class="eyebrow">Saída real do InvertedIndexDemo · Cenário 6</span>
+  <h2 id="cp-h">Compressão: delta + varint</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>494 mil postings, 1,16 milhão de posições</th><th>int de 4 bytes</th><th>Delta + varint</th><th>Razão</th></tr></thead>
+        <tbody>
+          <tr><td>docIds</td><td>1,9 MB</td><td>530,3 KB</td><td>3,6×</td></tr>
+          <tr><td>frequências</td><td>1,9 MB</td><td>482,5 KB</td><td>4,0×</td></tr>
+          <tr><td>posições</td><td>4,4 MB</td><td>1,1 MB</td><td>3,9×</td></tr>
+          <tr class="us"><td>total</td><td>8,2 MB</td><td>2,1 MB</td><td>3,9×</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Termo</th><th>df</th><th>Bytes por docId</th></tr></thead>
+        <tbody>
+          <tr><td>banco</td><td>9.444</td><td>1,00</td></tr>
+          <tr><td>juro</td><td>4.319</td><td>1,00</td></tr>
+          <tr><td>moxamo</td><td>969</td><td>1,01</td></tr>
+          <tr><td>guxaralo</td><td>100</td><td>1,49</td></tr>
+          <tr><td>badelozu</td><td>10</td><td>2,00</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <p>As listas estão ordenadas, então guarda-se a diferença para o anterior: [3, 9, 10, 57] vira [3, 6, 1, 47]. O varint gasta 1 byte para números até 127 e 2 até 16.383. Um termo comum tem documentos próximos, e quase toda diferença cabe em 1 byte; um termo raro salta mais. Índice menor cabe mais na memória e no cache do processador, e isso pesa mais que o custo de decodificar. O Lucene usa blocos de 128 com bit-packing, uma versão mais rápida da mesma ideia.</p>
+</section>
+
+<section aria-labelledby="sg-h">
+  <span class="eyebrow">Saída real do InvertedIndexDemo · Cenário 7</span>
+  <h2 id="sg-h">Atualizar sem reescrever: segmentos</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 220" role="img" aria-label="Documentos novos entram num buffer em memória, que não é pesquisável. O refresh transforma o buffer num segmento imutável, pesquisável. Deletes marcam o documento num bitmap do segmento. Quando há dez segmentos do mesmo tamanho, um merge os junta num segmento maior, sem os apagados. Toda busca lê todos os segmentos.">
+<defs><marker id="b1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="b2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<rect class="sbox-soft" x="20" y="70" width="130" height="60" rx="8"/><text class="t-title" x="85" y="96" text-anchor="middle">buffer</text><text class="t-small" x="85" y="114" text-anchor="middle">memória · invisível</text>
+<line class="edge-acc" x1="150" y1="100" x2="208" y2="100" marker-end="url(#b2)"/><text class="t-mono" x="179" y="90" text-anchor="middle" style="fill:var(--accent)">refresh</text>
+<text class="t-accent" x="214" y="30">SEGMENTOS IMUTÁVEIS (TODA BUSCA LÊ TODOS)</text>
+<rect class="sbox" x="214" y="56" width="60" height="44" rx="6"/><text class="t-mono" x="244" y="82" text-anchor="middle">500</text>
+<rect class="sbox" x="280" y="56" width="60" height="44" rx="6"/><text class="t-mono" x="310" y="82" text-anchor="middle">500</text>
+<rect class="sbox-warn" x="346" y="56" width="60" height="44" rx="6"/><text class="t-mono" x="376" y="82" text-anchor="middle">500</text>
+<text class="t-small" x="420" y="82">… 10 de 500</text>
+<text class="t-warn" x="346" y="122">delete = bit no bitmap</text>
+<path class="edge" d="M310 102 C 310 150, 360 160, 420 165" marker-end="url(#b1)"/><text class="t-small" x="226" y="160">merge de 10</text>
+<rect class="sbox-acc" x="424" y="142" width="160" height="44" rx="6"/><text class="t-mono" x="504" y="168" text-anchor="middle">5.000 (sem apagados)</text>
+<rect class="sbox-acc" x="600" y="142" width="100" height="44" rx="6"/><text class="t-mono" x="650" y="168" text-anchor="middle">5.000</text>
+<rect class="sbox-acc" x="716" y="142" width="100" height="44" rx="6"/><text class="t-mono" x="766" y="168" text-anchor="middle">5.000</text>
+<text class="t-small" x="424" y="208">camada de cima: 10 × 5.000 → 50.000, e assim por diante</text>
+</svg>
+    </div>
+    <figcaption>É o mesmo desenho da <a href="../nivel-1/02-lsm-tree.html">LSM tree do exemplo 18</a>: nada é editado no lugar. Escrever cria um segmento novo; apagar marca um bit; o merge reescreve segmentos sem os apagados. O preço é a reescrita (aqui, cada documento foi gravado 2 vezes) e o atraso até o documento aparecer (até o próximo refresh).</figcaption>
+  </figure>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num nw">
+        <thead><tr><th>Indexados</th><th>Segmentos</th><th>Tamanhos</th></tr></thead>
+        <tbody>
+          <tr><td>1.000</td><td>2</td><td>2 × 500</td></tr>
+          <tr><td>4.500</td><td>9</td><td>9 × 500</td></tr>
+          <tr><td>5.000</td><td>1</td><td>5.000 (merge de 10)</td></tr>
+          <tr><td>12.500</td><td>7</td><td>2 × 5.000 + 5 × 500</td></tr>
+          <tr class="us"><td>20.000</td><td>4</td><td>4 × 5.000</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">deletes e force merge</span>
+<pre data-out>  doc novo antes do refresh: busca "zebralândia" acha 0 · depois do refresh: 1
+  apaguei 5.962 docs (30%): guardados 20.001 · vivos 14.039 · busca "juros" lê 4.319 postings, 1.271 delas de apagados
+  depois do force merge: 1 segmento · guardados 14.039 · busca lê 3.048 postings, 0 de apagados · mesmos 3.048 resultados</pre>
+      <p class="hint">Cada busca lê todos os segmentos: com 9, nove listas por termo; depois do merge, uma. No Elasticsearch, o <code>refresh_interval</code> (padrão 1 s) é o "near real-time". Durante uma carga grande, costuma-se aumentar ou desligar o refresh e voltar ao final.</p>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="sh-h">
+  <span class="eyebrow">Saída real do InvertedIndexDemo · Cenário 8</span>
+  <h2 id="sh-h">Sharding: por documento × por termo</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>Por documento: shards</th><th>Docs por shard</th><th>Top-10 igual ao global (IDF local)</th><th>Com estatísticas globais</th></tr></thead>
+        <tbody>
+          <tr><td>8</td><td>2.500</td><td><span class="pill warn">3/10</span></td><td>10/10</td></tr>
+          <tr><td>64</td><td>312</td><td><span class="pill bad">1/10</span></td><td>10/10</td></tr>
+          <tr><td>512</td><td>39</td><td><span class="pill bad">0/10</span></td><td>10/10</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>Placares não comparáveis</h3><p>Cada shard calcula o IDF com os seus documentos. O top-10 global inteiro cabe em 3,1% do placar (5,908 a 5,724): qualquer diferença de IDF entre shards reordena. Buscar antes os df globais (o <code>dfs_query_then_fetch</code> do Elasticsearch) resolve, ao custo de uma ida a mais. Com shards grandes e dados bem misturados, a diferença costuma ser pequena.</p></div>
+      <div class="note"><h3>Por termo</h3><p>Cada shard guarda as listas inteiras de alguns termos. "banco AND dados" consulta 2 shards, mas a lista menor (5.429 docs, 5,3 KB comprimida) viaja até o outro. O termo mais comum ("novo", em 15.256 de 20 mil docs) concentra a carga num shard só.</p></div>
+    </div>
+  </div>
+  <p>Quase todo motor de busca usa sharding por documento: cada documento é indexado num shard só, toda consulta vai a todos em paralelo e o coordenador junta os top-k (o scatter-gather de <a href="https://flaviolovatti.github.io/system-design-learning/partitioning/29-sharding.html">Sharding e resharding (system-design-learning, 29)</a>, em que o shard mais lento define a latência). Por termo economiza requisições, mas move listas grandes pela rede e cria shards quentes.</p>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">No mundo real</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos amplamente documentados, ligados aos cenários do demo. Detalhes de versão mudam; o raciocínio é o que importa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">Apache Lucene</span><h3>A biblioteca por trás de quase tudo</h3>
+      <p><b>Problema:</b> indexar e buscar texto em disco com pouca memória e sem travar as leituras durante as escritas.</p>
+      <p><b>Escolha:</b> segmentos imutáveis, cada um com seu dicionário de termos guardado como FST (um autômato que compartilha prefixos e sufixos) e postings comprimidas em blocos de inteiros empacotados. Documentos apagados viram um bitmap; uma política de merge junta segmentos em segundo plano.</p>
+      <p><b>Trade-off:</b> é o cenário 6 (8,2 MB viram 2,1 MB) e o 7: escrever é barato porque nada é reescrito na hora, mas cada documento acaba gravado mais de uma vez (2,0 vezes no demo) e o merge disputa disco com as buscas.</p></div>
+    <div class="case"><span class="who">Elasticsearch · OpenSearch · Solr</span><h3>Lucene distribuído em shards por documento</h3>
+      <p><b>Problema:</b> passar de uma máquina, com réplicas e busca quase em tempo real.</p>
+      <p><b>Escolha:</b> cada shard é um índice Lucene; o documento vai para um shard pelo hash do id; a consulta vai a todos e o coordenador junta os top-k. O refresh abre um segmento novo a cada segundo por padrão, e um log de transações (translog) garante a durabilidade entre um commit do Lucene e outro. O OpenSearch nasceu em 2021 como fork do Elasticsearch 7.10 e mantém o mesmo desenho.</p>
+      <p><b>Trade-off:</b> cada shard calcula IDF com os seus documentos. No cenário 8, com 64 shards, só 1 dos 10 primeiros bate com o ranking global; o modo <code>dfs_query_then_fetch</code> busca as estatísticas globais antes, ao custo de uma ida a mais.</p></div>
+    <div class="case"><span class="who">Lucene 6 · Elasticsearch 5.0</span><h3>BM25 vira o ranking padrão</h3>
+      <p><b>Problema:</b> com TF-IDF clássico, repetir uma palavra ou escrever um texto longo puxava o documento para o topo.</p>
+      <p><b>Escolha:</b> o Lucene trocou a similaridade padrão para BM25, e o Elasticsearch 5.0 adotou junto, com k1 = 1,2 e b = 0,75, os mesmos valores do demo. Os parâmetros podem ser ajustados por campo.</p>
+      <p><b>Trade-off:</b> é o cenário 5: o documento que repete "juros" 61 vezes sai do 1º lugar no TF-IDF para o 3.443º no BM25. Mas BM25 só olha palavras; sinais como popularidade, frescor e cliques entram por fora, em reforços ou num re-ranking.</p></div>
+    <div class="case"><span class="who">PostgreSQL full-text</span><h3>Índice invertido dentro do banco</h3>
+      <p><b>Problema:</b> busca por palavras sem manter um segundo sistema sincronizado.</p>
+      <p><b>Escolha:</b> <code>to_tsvector('portuguese', texto)</code> aplica o analisador; um índice GIN sobre o <code>tsvector</code> é um índice invertido de verdade. Para não pagar a atualização das postings a cada insert, o GIN acumula as entradas novas numa lista pendente e só as funde no índice principal quando ela enche ou no vacuum, a mesma ideia do buffer e do refresh do cenário 7.</p>
+      <p><b>Trade-off:</b> resolve muitos produtos com uma consulta SQL, mas o ranking (<code>ts_rank</code>) é simples, não há BM25 nativo, e acentos precisam da extensão <code>unaccent</code> no analisador (cenário 3: tirar acentos sobe o recall de "país", mas junta com "pais").</p></div>
+    <div class="case"><span class="who">Twitter Earlybird (ICDE 2012)</span><h3>Busca em tempo real sobre um fluxo</h3>
+      <p><b>Problema:</b> um tweet precisa aparecer na busca segundos depois de publicado, com milhares de escritas por segundo.</p>
+      <p><b>Escolha:</b> índices em memória, divididos em segmentos de tamanho fixo; o segmento atual recebe escritas só por acréscimo e é lido ao mesmo tempo, e segmentos cheios ficam imutáveis. Como os documentos chegam em ordem de tempo, os mais recentes são os mais buscados.</p>
+      <p><b>Trade-off:</b> é o cenário 7 levado ao extremo: em vez de refresh a cada segundo, o documento fica visível quase na hora, porque o desenho foi feito para um só tipo de dado e de ordem.</p></div>
+    <div class="case"><span class="who">Google (Brin e Page, 1998) · buscadores web</span><h3>De faixas de termos a fatias de documentos</h3>
+      <p><b>Problema:</b> indexar a web inteira em várias máquinas.</p>
+      <p><b>Escolha:</b> o artigo original descreve um índice direto e um invertido divididos em "barrels" por faixas de ids de palavra, isto é, uma divisão por termo. Apresentações posteriores de engenheiros do Google descrevem índices divididos por documento, com réplicas de cada fatia.</p>
+      <p><b>Trade-off:</b> é o cenário 8: por termo, "banco AND dados" consulta 2 shards mas leva a lista inteira de um para o outro, e "novo" (em 15.256 de 20.000 docs) esquenta um shard só; por documento, a consulta vai a todos, mas cada um devolve só o seu top-10.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões e limites mudam, então confira a documentação da versão que você usa.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>Elasticsearch</td><td class="param"><code>index.refresh_interval</code></td><td>de quanto em quanto tempo o buffer vira um segmento pesquisável (cenário 7)</td><td>1 s</td><td>em carga em massa, deixar 1 s gera milhares de segmentos minúsculos; use <code>-1</code> durante a carga e volte depois. Shards sem buscas por um tempo deixam de fazer refresh sozinhos, e a primeira busca espera</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>index.number_of_shards</code></td><td>em quantos índices Lucene o índice é dividido (cenário 8)</td><td>1 (desde a 7.0)</td><td>é fixo na criação; mudar exige <code>_split</code>, <code>_shrink</code> ou reindexar. Muitos shards pequenos distorcem o IDF e custam memória</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>index.number_of_replicas</code></td><td>cópias de cada shard, para leitura e para sobreviver a falhas</td><td>1</td><td>réplica escala leitura, não volume; durante a carga inicial, 0 réplicas e depois subir é mais barato que replicar cada segmento</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>search_type=dfs_query_then_fetch</code></td><td>pede df e totais a todos os shards antes de pontuar</td><td><code>query_then_fetch</code></td><td>com shards pequenos ou desbalanceados, sem ele os placares não são comparáveis (cenário 8: 3/10, 1/10, 0/10)</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>index.merge.policy.segments_per_tier</code> · <code>max_merged_segment</code></td><td>quantos segmentos de tamanho parecido convivem antes de um merge, e o tamanho máximo de um segmento produzido por merge</td><td>10 · 5 GB</td><td>ajustar sem medir; menos segmentos por nível aceleram a busca e multiplicam a reescrita (cenário 7: merge de 10 em 10, 2,0× de escrita)</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>index.merge.policy.deletes_pct_allowed</code></td><td>porcentagem de documentos apagados tolerada antes de forçar merges para limpá-los</td><td>33%</td><td>índice com muitas atualizações carrega postings mortas: no cenário 7, 1.271 das 4.319 postings lidas eram de apagados</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>_forcemerge?max_num_segments=1</code></td><td>junta tudo num segmento e descarta os apagados</td><td>—</td><td>rodar em índice que ainda recebe escrita: o segmento gigante deixa de ser escolhido pelos merges normais e os apagados voltam a se acumular. Use em índices que só são lidos (por exemplo, de dias passados)</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>analyzer</code> · <code>search_analyzer</code></td><td>analisador da indexação e da consulta (cenário 3)</td><td><code>standard</code></td><td>trocar o analisador de um campo existente não reprocessa o que já está indexado; precisa reindexar. Para português, o analisador <code>portuguese</code> ou um próprio com <code>asciifolding</code></td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>text</code> × <code>keyword</code></td><td>campo analisado para busca × valor exato para filtro, ordenação e agregação</td><td>mapeamento dinâmico cria os dois (<code>.keyword</code> até 256 caracteres)</td><td>filtrar ou ordenar por um campo <code>text</code>; o certo é o subcampo <code>keyword</code></td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>similarity</code> BM25 <code>k1</code> · <code>b</code></td><td>saturação do tf e peso do tamanho do documento (cenário 5)</td><td>1,2 · 0,75</td><td>mexer nos dois sem um conjunto de consultas julgadas para comparar; para títulos curtos, <code>b</code> menor costuma fazer mais sentido</td></tr>
+      <tr><td>Elasticsearch</td><td class="param"><code>index.max_result_window</code> · <code>track_total_hits</code></td><td>até onde <code>from + size</code> pode ir; até quanto o total de resultados é contado exato</td><td>10.000 · 10.000</td><td>paginar fundo com <code>from</code>: cada shard precisa ordenar <code>from + size</code> resultados. Use <code>search_after</code></td></tr>
+      <tr><td>Solr</td><td class="param"><code>autoSoftCommit</code> · <code>autoCommit</code></td><td>soft commit torna visível (o refresh); hard commit grava em disco</td><td>conforme o <code>solrconfig.xml</code></td><td>usar hard commit com <code>openSearcher=true</code> para ter visibilidade: cada um abre um buscador novo e esvazia caches</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>to_tsvector</code> · <code>websearch_to_tsquery</code> · índice GIN</td><td>análise, consulta no estilo de buscador (11+) e índice invertido</td><td><code>default_text_search_config</code> definido no initdb</td><td>criar o índice sobre <code>to_tsvector(texto)</code> e consultar com outra configuração: o índice não é usado. Fixe a configuração nos dois lados, ou guarde o <code>tsvector</code> numa coluna gerada</td></tr>
+      <tr><td>PostgreSQL</td><td class="param"><code>fastupdate</code> · <code>gin_pending_list_limit</code></td><td>lista pendente que adia a fusão das entradas novas no GIN</td><td>on · 4 MB</td><td>a busca lê a lista pendente inteira, e o insert que a enche paga a fusão: picos de latência em escrita intensa. Ajuste o limite ou dispare a limpeza com vacuum</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Sincronizar com o banco</h3><p>O índice de busca costuma ser uma cópia derivada do banco principal. Alimentá-lo por um log de mudanças (CDC (<a href="https://flaviolovatti.github.io/system-design-learning/dataprocessing/38-change-data-capture.html">Change data capture (CDC) (system-design-learning, 38)</a>) ou a outbox de <a href="https://flaviolovatti.github.io/system-design-learning/messaging/14-exactly-once.html">Exactly-once em mensageria (system-design-learning, 14)</a>) evita escrita dupla e permite reindexar do zero quando o analisador muda.</p></div>
+    <div class="note"><h3>Reindexar atrás de um alias</h3><p>A aplicação consulta um nome (alias), não o índice. Para trocar analisador ou número de shards, cria-se um índice novo, carrega-se tudo, compara-se, e o alias é trocado de uma vez. O índice antigo fica para voltar atrás.</p></div>
+    <div class="note"><h3>Carga em massa é outro modo</h3><p>Refresh desligado, 0 réplicas e lotes grandes durante a carga; depois, refresh de volta, réplicas e um force merge se o índice não vai mais mudar. Fazer a carga com a configuração de busca gera segmentos demais e replica trabalho à toa.</p></div>
+    <div class="note"><h3>Meça o atraso até ficar pesquisável</h3><p>"Gravei e não achei" é o chamado mais comum. Meça o tempo entre a mudança no banco e o documento aparecer na busca (fila do CDC + indexação + refresh), e alerte por ele.</p></div>
+    <div class="note"><h3>Relevância se mede, não se acha</h3><p>Mantenha um conjunto de consultas com resultados julgados e compare cada mudança de analisador, de reforço ou de BM25 contra ele antes de publicar, além de acompanhar cliques e buscas sem resultado em produção.</p></div>
+    <div class="note"><h3>Shards do tamanho certo</h3><p>Poucos shards grandes demoram a se recuperar e mover; muitos pequenos custam memória, distorcem o IDF (cenário 8) e aumentam o scatter-gather. Dimensione pelo volume esperado, e lembre que o shard mais lento define a latência (<a href="https://flaviolovatti.github.io/system-design-learning/traffic/53-tail-latency.html">Latência de cauda em escala (system-design-learning, 53)</a>).</p></div>
+    <div class="note"><h3>Além das palavras</h3><p>Buscadores modernos combinam o índice invertido com busca vetorial (<a href="https://flaviolovatti.github.io/system-design-learning/storage/64-vector-search.html">Busca vetorial (HNSW) (system-design-learning, 64)</a>) e um re-ranking final. O índice invertido continua fazendo a parte rápida e precisa: filtrar milhões de documentos para alguns milhares.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>O que é um índice invertido?</summary>
+    <p>Um mapa de termo para a lista de documentos que contêm o termo (postings), ordenada por id, com frequência e posições. Buscar um termo é ler uma lista: no cenário 2, "museu" lê 1.986 postings, enquanto varrer o texto lê 1.075.065 termos, 541 vezes mais. O custo depende de quantos documentos casam, não do tamanho do acervo.</p>
+    <p class="fu"><b>Follow-up:</b> "E o dicionário de termos, como acha a lista?" Uma estrutura ordenada ou um autômato (o FST do Lucene) que fica em memória e aponta para a posição da lista no arquivo.</p>
+    <p class="pit"><b>Erro comum:</b> descrever só "palavra → documentos" e esquecer as posições, sem as quais não há busca por frase.</p></details>
+  <details><summary>Como funciona uma consulta AND? E uma de frase?</summary>
+    <p>AND é a interseção das listas ordenadas: começa pela mais curta e avança na outra (merge, galope ou skip lists). Frase é um AND seguido da checagem das posições: cada termo tem de estar no deslocamento certo em relação ao primeiro. No cenário 4, "banco AND dados" acha 4.513 documentos e a frase "banco de dados", 3.475.</p>
+    <p class="fu"><b>Follow-up:</b> "E OR?" União das listas, com a pontuação somada; motores reais evitam pontuar tudo, pulando documentos que não têm chance de entrar no top-k.</p>
+    <p class="pit"><b>Erro comum:</b> tratar a frase como AND simples: "dados de banco" (2.403) é outra coisa que "banco de dados".</p></details>
+  <details><summary>Por que a análise de texto importa tanto?</summary>
+    <p>Porque define o que conta como "a mesma palavra". No cenário 3, buscar "Cartões" pelo texto exato tem recall de 15,9%; com minúsculas, sem acento e stemming chega a 100%. Mas a mesma etapa junta palavras diferentes: sem acento, "país" vira "pais" e a precisão cai para 80,8%; com stemming, para 66,1%.</p>
+    <p class="fu"><b>Follow-up:</b> "Como resolver 'país' × 'pais'?" Guardar dois campos (um com acento, um sem) e dar mais peso a quem casa no campo exato.</p>
+    <p class="pit"><b>Erro comum:</b> usar analisadores diferentes na indexação e na consulta, ou trocar o analisador sem reindexar.</p></details>
+  <details><summary>TF-IDF ou BM25?</summary>
+    <p>BM25. Os dois premiam termos raros (IDF), mas o BM25 satura a frequência do termo e normaliza pelo tamanho do documento. No cenário 5, o documento que repete "juros" 61 vezes é o 1º no TF-IDF e o 3.443º no BM25. É o padrão do Lucene e do Elasticsearch, com k1 = 1,2 e b = 0,75.</p>
+    <p class="fu"><b>Follow-up:</b> "E popularidade, preço, frescor?" Entram como reforços na consulta ou num re-ranking dos primeiros resultados, não no BM25.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o ranking é só a fórmula; em produto, a maior parte do ganho vem de campos, reforços e de avaliar com consultas julgadas.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como o índice é atualizado sem parar as buscas?</summary>
+    <p>Com segmentos imutáveis: documentos novos vão para um buffer e, no refresh, viram um segmento pesquisável. Deletes marcam um bitmap; merges em segundo plano juntam segmentos e descartam os apagados. No cenário 7, o documento novo só aparece depois do refresh, e 20.000 documentos indexados geram 40.000 gravados por causa dos merges. É a mesma ideia da <a href="../nivel-1/02-lsm-tree.html">LSM tree</a>.</p>
+    <p class="fu"><b>Follow-up:</b> "E se a máquina cair entre um refresh e outro?" O segmento novo ainda pode estar só em memória; um log de transações (o translog do Elasticsearch) é regravado na volta.</p>
+    <p class="pit"><b>Erro comum:</b> achar que refresh e durabilidade são a mesma coisa: refresh torna visível; o commit e o log tornam durável.</p></details>
+  <details><summary>Por que comprimir as postings, e como?</summary>
+    <p>Porque as listas são o que se lê do disco e da memória. Com ids ordenados, guarda-se a diferença entre ids vizinhos, que é pequena, em poucos bytes (varint) ou em blocos de bits fixos. No cenário 6, o total cai de 8,2 MB para 2,1 MB (3,9×), e um termo comum gasta 1,00 byte por docId contra 2,00 de um termo raro.</p>
+    <p class="fu"><b>Follow-up:</b> "Como pular sem descomprimir tudo?" Skip lists ou blocos com o último id de cada bloco no cabeçalho: a interseção pula blocos inteiros.</p>
+    <p class="pit"><b>Erro comum:</b> comprimir ids sem ordenar; o delta só é pequeno porque a lista é crescente.</p></details>
+  <details><summary>Interseção: merge ou galope?</summary>
+    <p>Depende do tamanho das listas. No cenário 4, "calica AND banco" (20 × 9.444) custa 9.267 comparações no merge e 338 no galope; com listas parecidas, "banco AND dados" custa 10.359 no merge e 15.514 no galope. Motores reais escolhem por par e usam skip lists para avançar a lista longa.</p>
+    <p class="fu"><b>Follow-up:</b> "E com cinco termos?" Ordena pelas listas mais curtas e intersecta em cascata, ou avança todas em paralelo até o próximo id comum.</p>
+    <p class="pit"><b>Erro comum:</b> afirmar que um dos dois é sempre melhor.</p></details>
+  <details><summary>Como escalar a busca para bilhões de documentos?</summary>
+    <p>Sharding por documento, com réplicas: cada consulta vai a todos os shards em paralelo e o coordenador junta os top-k (<a href="https://flaviolovatti.github.io/system-design-learning/partitioning/29-sharding.html">Sharding e resharding (system-design-learning, 29)</a>). Réplicas escalam leituras; mais shards escalam o volume. Por termo economiza requisições, mas move listas grandes e cria shards quentes (cenário 8: "novo" está em 15.256 de 20.000 docs).</p>
+    <p class="fu"><b>Follow-up:</b> "E a latência?" O shard mais lento define a resposta; réplicas permitem mandar a mesma consulta a outra cópia quando uma demora (<a href="https://flaviolovatti.github.io/system-design-learning/traffic/53-tail-latency.html">Latência de cauda em escala (system-design-learning, 53)</a>).</p>
+    <p class="pit"><b>Erro comum:</b> esquecer que cada shard pontua com estatísticas locais.</p></details>
+  <details><summary>Por que o mesmo documento tem placar diferente em cada shard?</summary>
+    <p>Porque o IDF usa quantos documentos do shard têm o termo. Com shards pequenos, um termo parece mais raro num do que no outro. No cenário 8, o top-10 inteiro cabe em 3,1% do placar, então pequenas distorções trocam a ordem: com 64 shards, só 1 dos 10 primeiros bate com o global; com estatísticas globais, 10 de 10.</p>
+    <p class="fu"><b>Follow-up:</b> "Vale sempre pedir as estatísticas globais?" Custa uma ida a mais a todos os shards; com shards grandes e bem distribuídos, a diferença costuma ser pequena.</p>
+    <p class="pit"><b>Erro comum:</b> culpar o BM25 por um ranking instável quando o problema é a distribuição dos documentos entre shards.</p></details>
+  <details><summary>Apagar documentos libera espaço na hora?</summary>
+    <p>Não. Apagar marca o documento num bitmap; as postings continuam lá até um merge reescrever o segmento. No cenário 7, depois de apagar 30%, a busca por "juros" ainda lê 4.319 postings, 1.271 delas de apagados; depois do force merge, lê 3.048 e devolve os mesmos 3.048 resultados.</p>
+    <p class="fu"><b>Follow-up:</b> "E atualizar?" Atualizar é apagar e reinserir: um índice com muitas atualizações acumula apagados mais rápido.</p>
+    <p class="pit"><b>Erro comum:</b> rodar force merge num índice que ainda recebe escrita.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>Projete a busca de produtos de uma loja</summary>
+    <p>Banco principal como fonte da verdade; mudanças vão por CDC ou outbox para um indexador; índice com analisador em português, um campo analisado e um exato; BM25 com reforço por campo (título vale mais que descrição) e por popularidade; filtros (categoria, preço) como consultas sem pontuação; autocomplete por prefixos (<a href="https://flaviolovatti.github.io/system-design-learning/casestudies/49-autocomplete.html">Autocomplete (system-design-learning, 49)</a>); reindexação atrás de um alias quando o analisador mudar.</p>
+    <p class="fu"><b>Follow-up:</b> "E o estoque, que muda a toda hora?" Não reindexe o documento inteiro a cada venda: consulte o estoque na hora de exibir, ou atualize só um campo pequeno com refresh menos frequente.</p>
+    <p class="pit"><b>Erro comum:</b> escrever no banco e no índice na mesma requisição, sem log entre os dois: uma falha deixa os dois divergentes.</p></details>
+  <details><summary>"Gravei o produto e ele não aparece na busca"</summary>
+    <p>Siga o caminho: a mudança saiu do banco? Chegou ao indexador (atraso da fila do CDC)? Foi indexada sem erro de mapeamento? Já houve refresh (até 1 s por padrão, mais se o shard estava ocioso)? No cenário 7, antes do refresh a busca acha 0, depois acha 1.</p>
+    <p class="fu"><b>Follow-up:</b> "O usuário quer ver o próprio produto na hora." Leia do banco na tela de confirmação, ou peça um refresh só nessa escrita, sabendo que refresh frequente cria segmentos pequenos.</p>
+    <p class="pit"><b>Erro comum:</b> baixar o <code>refresh_interval</code> do índice inteiro para resolver um caso de uma tela.</p></details>
+  <details><summary>Precisamos trocar o analisador. Como fazer sem parar?</summary>
+    <p>Crie um índice novo com o analisador novo, carregue tudo a partir do banco ou do log de mudanças, mantenha-o atualizado em paralelo, compare a relevância com as consultas julgadas e troque o alias. O antigo fica para voltar atrás.</p>
+    <p class="fu"><b>Follow-up:</b> "E se o índice tem 2 TB?" A carga leva horas: faça com refresh desligado e 0 réplicas, e reaplique as mudanças que chegaram durante a carga pelo log.</p>
+    <p class="pit"><b>Erro comum:</b> mudar o analisador no mapeamento atual e esperar que os documentos antigos passem a casar.</p></details>
+  <details><summary>O cliente quer ir para a página 500 dos resultados</summary>
+    <p>Com <code>from</code> e <code>size</code>, cada shard precisa ordenar <code>from + size</code> resultados e mandar para o coordenador, que ordena tudo de novo; por isso existe o limite de 10.000. Para percorrer muito, use <code>search_after</code> com uma ordenação estável, ou um ponto no tempo para exportar.</p>
+    <p class="fu"><b>Follow-up:</b> "E o total de resultados?" Contar exato custa; por padrão o total é exato até 10.000 e depois aparece como "mais de".</p>
+    <p class="pit"><b>Erro comum:</b> aumentar o <code>max_result_window</code> para um valor enorme.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: corpus sintético de 20 mil documentos gerado com semente fixa (cerca de 1,16 milhão de termos, 13.066 distintos), analisador próprio com minúsculas, remoção de acentos e de stopwords e um stemmer leve de português, BM25 com k1 = 1,2 e b = 0,75, refresh a cada 500 documentos e merge de 10 em 10 no cenário 7, e 8, 64 e 512 shards no cenário 8. Nada é medido em tempo: o trabalho é contado em termos, postings e comparações, e a saída do demo é a mesma em toda execução.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/armazenamento/invertedindex/InvertedIndexDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=06</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  // ---------- analisador: mesma lógica do Analyzer.java ----------
+  const STOP = new Set(["a", "o", "as", "os", "de", "da", "do", "das", "dos", "e", "em", "no", "na", "nos", "nas", "um", "uma", "para", "por", "com", "que", "se", "ao", "ou", "mais", "como", "sua", "seu", "foi", "ja"]);
+  const fold = (w) => w.normalize("NFD").replace(/\p{Mn}/gu, "");
+  const RULES = [["ções", "ção"], ["coes", "cao"], ["ões", "ão"], ["oes", "ao"], ["ães", "ão"], ["aes", "ao"], ["mente", ""], ["ais", "al"], ["éis", "el"], ["eis", "el"], ["ns", "m"], ["res", "r"], ["zes", "z"], ["ses", "s"]];
+  function stem(w) {
+    if (w.length <= 3) return w;
+    for (const [suf, rep] of RULES) if (w.endsWith(suf) && w.length - suf.length >= 2) return w.slice(0, w.length - suf.length) + rep;
+    if (w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1);
+    return w;
+  }
+  let opt = { lower: true, fold: true, stop: true, stem: true };
+  function analyze(text) {
+    const out = [];
+    let pos = 0;
+    for (const m of text.matchAll(/[\p{L}\p{N}]+/gu)) {
+      let w = m[0];
+      if (opt.lower) w = w.toLowerCase();
+      if (opt.fold) w = fold(w);
+      const p = pos++;
+      if (opt.stop && STOP.has(fold(w.toLowerCase()))) continue;
+      if (opt.stem) w = stem(w);
+      out.push({ term: w, pos: p, raw: m[0], start: m.index, end: m.index + m[0].length });
+    }
+    return out;
+  }
+
+  const BASE = [
+    "O banco de dados guarda os cartões.",
+    "Cartão de crédito com taxa de juros alta.",
+    "Bancos cobram juros do cartão.",
+    "Busca rápida em dados: índices e consultas.",
+    "A taxa de juros do país subiu de novo.",
+    "Meus pais viajaram pelo país.",
+    "Juros juros juros juros juros juros juros juros!",
+    "Dados de banco: como o banco usa seus dados.",
+    "Cartao sem anuidade e sem juros no primeiro ano.",
+    "Índice invertido: a busca lê só as postings do termo."];
+  let docs, index, avgLen;
+
+  function build() {
+    index = new Map();
+    let total = 0;
+    docs.forEach((text, d) => {
+      const toks = analyze(text);
+      total += toks.length;
+      const byTerm = new Map();
+      for (const t of toks) { if (!byTerm.has(t.term)) byTerm.set(t.term, []); byTerm.get(t.term).push(t.pos); }
+      for (const [term, ps] of byTerm) { if (!index.has(term)) index.set(term, []); index.get(term).push({ d, tf: ps.length, ps }); }
+    });
+    avgLen = total / docs.length;
+  }
+  const docLen = (d) => analyze(docs[d]).length;
+  const postings = (t) => index.get(t) || [];
+  const tf = (t, d) => { const p = postings(t).find(x => x.d === d); return p ? p.tf : 0; };
+
+  function search() {
+    const q = $("q").value, mode = $("mode").value, rank = $("rank").value;
+    const qt = analyze(q), terms = [...new Set(qt.map(t => t.term))];
+    let read = 0;
+    terms.forEach(t => read += postings(t).length);
+    let cand;
+    if (!terms.length) cand = [];
+    else if (mode === "or") cand = [...new Set(terms.flatMap(t => postings(t).map(p => p.d)))];
+    else {
+      const lists = terms.map(t => new Set(postings(t).map(p => p.d)));
+      cand = [...lists[0]].filter(d => lists.every(s => s.has(d)));
+      if (mode === "phrase") {
+        const base = qt[0].pos;
+        cand = cand.filter(d => postings(qt[0].term).find(p => p.d === d).ps.some(s =>
+          qt.every(k => postings(k.term).find(p => p.d === d).ps.includes(s + (k.pos - base)))));
+      }
+    }
+    const N = docs.length;
+    const score = (d) => {
+      let s = 0;
+      const norm = 1.2 * (1 - 0.75 + 0.75 * docLen(d) / avgLen);
+      for (const t of terms) {
+        const f = tf(t, d), df = postings(t).length;
+        if (!f) continue;
+        s += rank === "tfidf" ? f * Math.log(N / df) : Math.log(1 + (N - df + 0.5) / (df + 0.5)) * f * 2.2 / (f + norm);
+      }
+      return s;
+    };
+    const hits = cand.map(d => ({ d, s: score(d) })).sort((a, b) => b.s - a.s || a.d - b.d);
+    const scan = docs.reduce((acc, text) => acc + analyze(text).length, 0);
+    return { q, qt, terms, hits, read, scan, mode };
+  }
+
+  function highlight(text, terms) {
+    const toks = analyze(text).filter(t => terms.includes(t.term));
+    let out = "", last = 0;
+    for (const t of toks) { out += esc(text.slice(last, t.start)) + "<mark>" + esc(text.slice(t.start, t.end)) + "</mark>"; last = t.end; }
+    return out + esc(text.slice(last));
+  }
+
+  function render() {
+    const r = search();
+    $("qterms").innerHTML = `consulta analisada: ${r.qt.length ? r.qt.map(t => esc(t.term) + "@" + t.pos).join(" ") : "(nenhum termo: tudo era stopword)"}`;
+    const hitSet = new Set(r.hits.map(h => h.d));
+    $("results").innerHTML = r.hits.map((h, i) => `<li><span>${highlight(docs[h.d], r.terms)}</span><span class="meta"><span>#${i + 1} · d${h.d}</span><span>${$("rank").value === "bm25" ? "BM25" : "TF-IDF"} ${h.s.toFixed(3).replace(".", ",")}</span></span></li>`).join("")
+      + docs.map((t, d) => hitSet.has(d) ? "" : `<li class="miss"><span>${esc(t)}</span><span class="meta"><span>d${d}</span><span>não casa</span></span></li>`).join("");
+    $("resInfo").textContent = `${r.hits.length} de ${docs.length}`;
+    const terms = [...index.keys()].sort((a, b) => (r.terms.includes(b) - r.terms.includes(a)) || a.localeCompare(b));
+    $("dict").innerHTML = terms.map(t => `<div class="${r.terms.includes(t) ? "q" : ""}"><span>${esc(t)}</span><span>${postings(t).map(p => `d${p.d}:${p.tf}[${p.ps.join(",")}]`).join(" ")}</span></div>`).join("");
+    $("dictInfo").textContent = `${index.size} termos`;
+    $("sScan").textContent = r.scan;
+    $("sPost").textContent = r.read;
+    $("sTerms").textContent = index.size;
+    const missing = r.terms.filter(t => !index.has(t));
+    if (!r.terms.length) say("warn", "Todos os termos da consulta eram stopwords: sobrou nada para buscar.");
+    else if (missing.length) say("warn", `O termo <b>${esc(missing.join(", "))}</b> não está no dicionário: nenhum documento tem essa forma depois da análise.`);
+    else say("ok", `${r.mode === "phrase" ? "Frase" : r.mode.toUpperCase()}: ${r.hits.length} documento(s). O índice leu ${r.read} postings; uma varredura leria ${r.scan} termos.`);
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+
+  function reset() { docs = [...BASE]; build(); render(); }
+  document.querySelectorAll("[data-opt]").forEach(b => b.addEventListener("click", () => {
+    const k = b.dataset.opt; opt[k] = !opt[k]; b.setAttribute("aria-pressed", String(opt[k])); build(); render();
+  }));
+  document.querySelectorAll("[data-try]").forEach(b => b.addEventListener("click", () => {
+    $("q").value = b.dataset.try;
+    if (b.dataset.try.includes(" de ")) $("mode").value = "phrase";
+    render();
+  }));
+  $("q").addEventListener("input", render);
+  $("mode").addEventListener("change", render);
+  $("rank").addEventListener("change", render);
+  $("add").addEventListener("click", () => {
+    const t = $("newdoc").value.trim(); if (!t) return;
+    docs.push(t); build(); render();
+    say("ok", `Indexado como d${docs.length - 1}: ${analyze(t).length} termos entraram no dicionário.`);
+  });
+  $("reset").addEventListener("click", reset);
+  reset();
+  // para testes: estado do índice e da última busca
+  window.indexSim = { search, analyze, terms: () => [...index.keys()], postings };
+})();
+</script>

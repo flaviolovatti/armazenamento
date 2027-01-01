@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LSM tree</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@500;700&display=swap">
+<link rel="stylesheet" href="../assets/caderno.css">
+<style>
+/* Layout: família visual da série, acento azul do tema armazenamento (exemplos 17–18).
+   Árvore ao vivo no topo (WAL, memtable, SSTables, leitura passo a passo); depois escrita → leitura → crash → sem compaction → estratégias → tombstones → LSM × B-tree → como o mercado usa → tecnologias e configurações → produção → entrevista (básicas, aprofundamento, follow-ups) → rodando o exemplo. */
+:root {
+  --bg: #F1F4F8;
+  --surface: #FFFFFF;
+  --fg: #142030;
+  --muted: #586779;
+  --line: #D4DCE5;
+  --accent: #1F6FB2;
+  --accent-soft: #DCEAF7;
+  --ok: #1B8656;
+  --ok-soft: #DDF1E6;
+  --bad: #C13838;
+  --bad-soft: #F8E0E0;
+  --warn: #A86A00;
+  --warn-soft: #F8EBCF;
+  --code-bg: #E8EEF4;
+  --font-display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --font-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+    --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+    --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0D131A; --surface: #151B23; --fg: #E2E8EF; --muted: #94A2B2; --line: #283442;
+  --accent: #5AA3E0; --accent-soft: #14283B; --ok: #3EC085; --ok-soft: #12301F;
+  --bad: #F26B6B; --bad-soft: #3A1717; --warn: #E8B04A; --warn-soft: #3A2C10; --code-bg: #10171F;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg);
+  font-family: var(--font-body); font-size: 16px; line-height: 1.6; margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 40px 80px;
+}
+main { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 64px; }
+section { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+h1, h2, h3 { font-family: var(--font-display); text-wrap: balance; line-height: 1.15; margin: 0; }
+h1 { font-size: clamp(2rem, 5vw, 3.1rem); font-weight: 700; letter-spacing: -0.02em; }
+h2 { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.01em; }
+h3 { font-size: 1.1rem; font-weight: 500; }
+p { margin: 0; max-width: 68ch; }
+.eyebrow { font-family: var(--font-mono); font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--accent); }
+.lede { font-size: 1.1rem; color: var(--muted); }
+.hint { color: var(--muted); font-size: 0.92rem; }
+code { font-family: var(--font-mono); font-size: 0.88em; font-variant-ligatures: none; }
+p code, li code, td code, figcaption code, summary code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+.series { display: flex; flex-wrap: wrap; gap: 6px 16px; font-family: var(--font-mono); font-size: 0.78rem; color: var(--muted); }
+.series a { color: var(--muted); text-decoration: none; border-bottom: 1px solid var(--line); }
+.series a:hover { color: var(--fg); }
+.series [aria-current] { color: var(--fg); border-bottom: 2px solid var(--accent); }
+
+/* ---------- Simulador ---------- */
+.sim { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 24px; display: flex; flex-direction: column; gap: 18px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.group-label { font-size: 0.8rem; color: var(--muted); display: block; margin-bottom: 6px; }
+button {
+  font: 500 0.88rem var(--font-body); padding: 8px 14px; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--line); background: transparent; color: var(--fg);
+}
+button.solid { background: var(--fg); border-color: var(--fg); color: var(--surface); }
+button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+button:focus-visible, input:focus-visible, summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+input[type="text"] {
+  font: 500 0.95rem var(--font-mono); padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--fg); min-width: 0; width: 9.5em;
+}
+.lanes { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 0.9fr) minmax(0, 2.2fr); gap: 14px; align-items: start; }
+@media (max-width: 860px) { .lanes { grid-template-columns: minmax(0, 1fr); } }
+.lane { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.lane h3 { font-size: 0.95rem; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.lane h3 span { font-family: var(--font-mono); font-size: 0.72rem; color: var(--muted); font-weight: 400; }
+.lane.mem { border-color: var(--accent); }
+.list { list-style: none; margin: 0; padding: 0; font-family: var(--font-mono); font-size: 0.74rem; display: flex; flex-direction: column; gap: 3px; }
+.list li { padding: 2px 6px; border-radius: 5px; background: var(--bg); display: flex; justify-content: space-between; gap: 6px; }
+.list li .s { color: var(--muted); }
+.list li.tomb { color: var(--bad); }
+.list li.hit { box-shadow: inset 0 0 0 2px var(--ok); }
+.list.wal { max-height: 12em; overflow-y: auto; }
+.tables { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; }
+.sst { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; min-width: 9.5em; flex: 0 1 10.5em; display: flex; flex-direction: column; gap: 4px; }
+.sst .hd { font-family: var(--font-mono); font-size: 0.74rem; font-weight: 600; display: flex; justify-content: space-between; gap: 6px; }
+.sst .rg { font-family: var(--font-mono); font-size: 0.66rem; color: var(--muted); }
+.sst .tag { font-family: var(--font-mono); font-size: 0.68rem; font-weight: 600; padding: 0 6px; border-radius: 999px; align-self: flex-start; }
+.sst.range { opacity: 0.45; }
+.sst.bloomno { border-color: var(--line); }
+.sst.bloomno .tag { background: var(--bg); color: var(--muted); }
+.sst.miss { border-color: var(--warn); }
+.sst.miss .tag { background: var(--warn-soft); color: var(--warn); }
+.sst.found { border-color: var(--ok); box-shadow: 0 0 0 1px var(--ok); }
+.sst.found .tag { background: var(--ok-soft); color: var(--ok); }
+.sst.unread { opacity: 0.45; }
+.empty { font-size: 0.8rem; color: var(--muted); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.stat .l { font-size: 0.75rem; color: var(--muted); }
+.stat .n { font-size: 1.2rem; font-weight: 600; }
+.msg { border-radius: 10px; padding: 10px 14px; font-size: 0.9rem; }
+.msg.ok { background: var(--ok-soft); border-left: 4px solid var(--ok); }
+.msg.bad { background: var(--bad-soft); border-left: 4px solid var(--bad); }
+.msg.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
+.msg.idle { background: var(--bg); border-left: 4px solid var(--line); }
+.msg ol { margin: 6px 0 0; padding-left: 20px; font-family: var(--font-mono); font-size: 0.78rem; }
+
+/* ---------- Diagramas ---------- */
+figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.diagram { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 16px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; min-width: 720px; height: auto; color: var(--fg); }
+figcaption { font-size: 0.9rem; color: var(--muted); max-width: 75ch; }
+svg text { font-family: var(--font-body); fill: currentColor; }
+svg .t-title { font-weight: 600; font-size: 13.5px; }
+svg .t-mono { font-family: var(--font-mono); font-size: 11.5px; }
+svg .t-small { font-size: 11.5px; fill: var(--muted); }
+svg .t-ok { fill: var(--ok); font-weight: 600; font-size: 12px; }
+svg .t-bad { fill: var(--bad); font-weight: 600; font-size: 12px; }
+svg .t-warn { fill: var(--warn); font-weight: 600; font-size: 12px; }
+svg .t-accent { fill: var(--accent); font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.06em; }
+svg .sbox { fill: var(--surface); stroke: currentColor; stroke-width: 1.5; }
+svg .sbox-soft { fill: var(--bg); stroke: var(--line); stroke-width: 1.2; }
+svg .sbox-acc { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 2; }
+svg .sbox-warn { fill: var(--warn-soft); stroke: var(--warn); stroke-width: 1.6; }
+svg .edge { fill: none; stroke: currentColor; stroke-width: 1.5; }
+svg .edge-acc { fill: none; stroke: var(--accent); stroke-width: 1.8; }
+svg .edge-warn { fill: none; stroke: var(--warn); stroke-width: 1.8; stroke-dasharray: 5 4; }
+svg .divider { stroke: var(--line); stroke-width: 1; }
+svg .mk { fill: currentColor; } svg .mk-acc { fill: var(--accent); } svg .mk-warn { fill: var(--warn); }
+
+/* ---------- Código e tabelas ---------- */
+.split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; }
+@media (max-width: 860px) { .split { grid-template-columns: minmax(0, 1fr); } }
+.codecol { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+pre {
+  margin: 0; background: var(--code-bg); border-radius: 10px; padding: 16px 18px; overflow-x: auto;
+  font-family: var(--font-mono); font-size: 0.78rem; line-height: 1.6; min-width: 0;
+  font-variant-ligatures: none;
+}
+pre .c { color: var(--muted); font-style: italic; }
+pre .k { color: var(--accent); font-weight: 600; }
+pre .hl { background: var(--accent-soft); display: inline-block; width: 100%; }
+.file-tag { font-family: var(--font-mono); font-size: 0.75rem; color: var(--muted); overflow-wrap: anywhere; }
+
+.table-wrap { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; }
+table { border-collapse: collapse; width: 100%; font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-family: var(--font-mono); font-size: 0.7rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+tr:last-child td { border-bottom: none; }
+tr.us td { background: var(--accent-soft); }
+td:first-child { font-weight: 500; white-space: nowrap; }
+table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; font-family: var(--font-mono); font-size: 0.82rem; }
+.pill { display: inline-block; padding: 0 8px; border-radius: 999px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: 600; }
+.pill.ok { background: var(--ok-soft); color: var(--ok); }
+.pill.bad { background: var(--bad-soft); color: var(--bad); }
+.pill.warn { background: var(--warn-soft); color: var(--warn); }
+
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.note { border-left: 3px solid var(--line); padding: 4px 0 4px 14px; display: flex; flex-direction: column; gap: 4px; }
+.note h3 { font-size: 1rem; }
+.note p { font-size: 0.92rem; color: var(--muted); }
+
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; }
+details + details { margin-top: 8px; }
+summary { cursor: pointer; font-weight: 500; }
+details p { margin-top: 10px; color: var(--muted); font-size: 0.95rem; }
+.cases { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.case { background: var(--surface); border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.case h3 { font-size: 1rem; }
+.case .who { font-family: var(--font-mono); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; color: var(--accent); }
+.case p { font-size: 0.92rem; color: var(--muted); }
+.case p b { color: var(--fg); font-weight: 600; }
+.iv-group { margin-top: 18px; margin-bottom: 8px; font-size: 1rem; color: var(--accent); font-family: var(--font-display); }
+details p.fu, details p.pit { font-size: 0.92rem; }
+details p.fu b { color: var(--fg); }
+details p.pit { border-left: 3px solid var(--bad); padding-left: 10px; }
+details p.pit b { color: var(--bad); }
+table.cfg { min-width: 960px; }
+table.cfg td.param code { overflow-wrap: normal; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<main>
+
+<header style="display:flex;flex-direction:column;gap:14px">
+  <nav class="series" aria-label="Exemplos">
+    <a href="../index.html">índice</a>
+    <a href="01-btree.html">01 B+tree</a>
+    <a href="02-lsm-tree.html" aria-current="page">02 LSM tree</a>
+    <a href="03-wal-aries-recovery.html">03 WAL e recuperação ARIES</a>
+    <a href="../nivel-2/04-mvcc-isolation.html">04 MVCC e níveis de isolamento</a>
+    <a href="../nivel-2/05-query-optimizer.html">05 Otimizador de consultas (custo, joins, estatísticas)</a>
+    <a href="../nivel-2/06-inverted-index.html">06 Índice invertido e busca full-text</a>
+    <a href="../nivel-3/07-bloom-filter.html">07 Bloom filter</a>
+    <a href="../nivel-3/08-cuckoo-filter.html">08 Cuckoo filter</a>
+    <a href="../nivel-3/09-hyperloglog-count-min.html">09 HyperLogLog e Count-Min Sketch</a>
+    <a href="../nivel-4/10-object-storage.html">10 Object storage (estilo S3)</a>
+    <a href="../nivel-4/11-erasure-coding.html">11 Erasure coding × replicação</a>
+    <a href="../nivel-4/12-backup-disaster-recovery.html">12 Backup e recuperação de desastres</a>
+  </nav>
+  <span class="eyebrow">02 · Nível 1 · Motor</span>
+  <h1>LSM tree</h1>
+  <p class="lede">Um banco tradicional (B-tree) atualiza cada registro no lugar: acha a página no disco, muda e regrava. Uma <strong>LSM tree</strong> nunca edita nada. Toda escrita vai para um log e para uma tabela ordenada na memória; quando ela enche, vira um arquivo imutável no disco. Atualizar é escrever de novo, e apagar também. As escritas ficam sequenciais e muito rápidas. O preço aparece na leitura, que pode ter que olhar vários arquivos, e no trabalho de fundo, a <strong>compaction</strong>, que junta os arquivos. É o motor de Cassandra, RocksDB, LevelDB, HBase e ScyllaDB.</p>
+</header>
+
+<section aria-labelledby="sim-h">
+  <h2 id="sim-h">Uma árvore pequena, ao vivo</h2>
+  <p>Começa com os dados do Cenário 1 da demo: memtable de 4 entradas, três SSTables e duas escritas ainda na memória. Escreva, apague e leia chaves e veja o caminho de cada leitura. Cada SSTable tem um Bloom filter de 1% com o mesmo hash do <a href="../nivel-3/07-bloom-filter.html">exemplo 07</a>, então as leituras dão o mesmo resultado da demo em Java.</p>
+
+  <div class="sim">
+    <div class="row">
+      <input type="text" id="k" value="user:ana" aria-label="Chave" autocomplete="off" spellcheck="false">
+      <input type="text" id="v" value="RO" aria-label="Valor" autocomplete="off" spellcheck="false" style="width:5em">
+      <button type="button" class="solid" id="put">Escrever</button>
+      <button type="button" class="solid" id="get">Ler</button>
+      <button type="button" id="del">Apagar</button>
+    </div>
+    <div class="row">
+      <button type="button" id="flush">Flush agora</button>
+      <button type="button" id="compact">Compactar tudo</button>
+      <button type="button" id="rand">8 escritas aleatórias</button>
+      <button type="button" id="walBtn" aria-pressed="true">WAL ligado</button>
+      <button type="button" id="crash">Crash do processo</button>
+      <button type="button" id="reset">Recomeçar</button>
+    </div>
+    <div class="msg idle" id="msg" aria-live="polite">Leia <code>user:duda</code>, que só existe na SSTable mais antiga, ou <code>user:bia</code>, que foi apagada.</div>
+    <div class="lanes">
+      <div class="lane"><h3>WAL <span id="walInfo">disco · só append</span></h3><ul class="list wal" id="wal"></ul></div>
+      <div class="lane mem"><h3>Memtable <span id="memInfo"></span></h3><ul class="list" id="mem"></ul></div>
+      <div class="lane"><h3>SSTables <span>disco · imutáveis · mais nova à esquerda</span></h3><div class="tables" id="tables"></div></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><span class="l">bytes escritos pelo usuário</span><span class="n" id="sU">0</span></div>
+      <div class="stat"><span class="l">bytes gravados em SSTables</span><span class="n" id="sW">0</span></div>
+      <div class="stat"><span class="l">amplificação de escrita (do que já foi ao disco)</span><span class="n" id="sA">—</span></div>
+      <div class="stat"><span class="l">disco ÷ dados vivos no disco</span><span class="n" id="sS">—</span></div>
+    </div>
+  </div>
+  <p class="hint">Tente: (1) leia <code>user:duda</code>: os filtros das tabelas mais novas dizem "não" e só a SST-1 é lida. (2) Leia <code>user:bia</code>: o tombstone na SST-2 encerra a busca, mesmo com o valor antigo na SST-1. (3) Faça escritas aleatórias até ter várias tabelas e compacte: o espaço volta a 1×, e a amplificação de escrita sobe. (4) Desligue o WAL, escreva algo e provoque um crash: a memtable se perde.</p>
+</section>
+
+<section aria-labelledby="arch-h">
+  <span class="eyebrow">A ideia</span>
+  <h2 id="arch-h">Escrever é anexar; ler é procurar do mais novo ao mais antigo</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 330" role="img" aria-label="Caminho da escrita: put vai para o WAL no disco, só append, e para a memtable na memória, ordenada. Memtable cheia vira uma SSTable imutável no disco pelo flush. Compaction junta SSTables em níveis. Caminho da leitura: get consulta a memtable, depois cada SSTable da mais nova para a mais antiga, passando antes pelo intervalo de chaves e pelo Bloom filter de cada uma; só lê um bloco se o filtro disser talvez.">
+<defs>
+<marker id="m1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="m2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-acc" d="M0 0 L10 5 L0 10 z"/></marker>
+<marker id="m3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker>
+</defs>
+<text class="t-accent" x="20" y="22">MEMÓRIA</text>
+<line class="divider" x1="20" y1="150" x2="900" y2="150"/>
+<text class="t-accent" x="20" y="172">DISCO</text>
+<rect class="sbox-soft" x="20" y="56" width="110" height="46" rx="8"/><text class="t-title" x="75" y="78" text-anchor="middle">put(k, v)</text><text class="t-small" x="75" y="94" text-anchor="middle">ou delete(k)</text>
+<path class="edge-acc" d="M75 102 C 75 150, 150 200, 198 205" marker-end="url(#m2)"/><text class="t-mono" x="112" y="138" style="fill:var(--accent)">1</text>
+<rect class="sbox" x="200" y="186" width="150" height="46" rx="8"/><text class="t-title" x="275" y="206" text-anchor="middle">WAL</text><text class="t-small" x="275" y="223" text-anchor="middle">append sequencial</text>
+<line class="edge-acc" x1="130" y1="79" x2="198" y2="79" marker-end="url(#m2)"/><text class="t-mono" x="160" y="72" style="fill:var(--accent)">2</text>
+<rect class="sbox-acc" x="200" y="50" width="160" height="62" rx="10"/><text class="t-title" x="280" y="74" text-anchor="middle">memtable</text><text class="t-small" x="280" y="92" text-anchor="middle">árvore ordenada</text>
+<path class="edge-acc" d="M360 81 C 410 81, 410 205, 438 205" marker-end="url(#m2)"/><text class="t-mono" x="416" y="128" style="fill:var(--accent)">3 flush</text>
+<rect class="sbox" x="440" y="186" width="70" height="40" rx="6"/><text class="t-mono" x="475" y="211" text-anchor="middle">SST-9</text>
+<text class="t-small" x="440" y="244">L0 (podem se</text><text class="t-small" x="440" y="258">sobrepor)</text>
+<line class="edge-warn" x1="512" y1="206" x2="606" y2="206" marker-end="url(#m3)"/><text class="t-warn" x="520" y="196">compaction</text>
+<rect class="sbox" x="610" y="186" width="44" height="30" rx="5"/><rect class="sbox" x="658" y="186" width="44" height="30" rx="5"/><rect class="sbox" x="706" y="186" width="44" height="30" rx="5"/><text class="t-small" x="610" y="232">L1: uma sequência ordenada</text>
+<rect class="sbox" x="610" y="246" width="30" height="26" rx="4"/><rect class="sbox" x="644" y="246" width="30" height="26" rx="4"/><rect class="sbox" x="678" y="246" width="30" height="26" rx="4"/><rect class="sbox" x="712" y="246" width="30" height="26" rx="4"/><rect class="sbox" x="746" y="246" width="30" height="26" rx="4"/><rect class="sbox" x="780" y="246" width="30" height="26" rx="4"/><text class="t-small" x="610" y="288">L2: 10× maior, e assim por diante</text>
+<rect class="sbox-soft" x="560" y="40" width="120" height="46" rx="8"/><text class="t-title" x="620" y="62" text-anchor="middle">get(k)</text><text class="t-small" x="620" y="78" text-anchor="middle">mais novo primeiro</text>
+<line class="edge" x1="560" y1="63" x2="364" y2="63" marker-end="url(#m1)"/><text class="t-small" x="400" y="40">a) memtable</text>
+<rect class="sbox-soft" x="720" y="40" width="180" height="96" rx="8"/><text class="t-title" x="810" y="60" text-anchor="middle">em cada SSTable</text>
+<text class="t-small" x="732" y="80">b) chave em min..max?</text><text class="t-small" x="732" y="97">c) Bloom filter: talvez?</text><text class="t-small" x="732" y="114">d) índice esparso → bloco</text><text class="t-small" x="732" y="131">e) lê 1 bloco do disco</text>
+<line class="edge" x1="680" y1="63" x2="718" y2="63" marker-end="url(#m1)"/>
+<path class="edge" d="M810 136 C 810 180, 790 200, 754 202" marker-end="url(#m1)"/>
+<text class="t-small" x="20" y="316">b, c e d ficam na memória: uma tabela que não tem a chave quase nunca custa leitura de disco.</text>
+</svg>
+    </div>
+    <figcaption>A escrita só faz duas coisas: um append no WAL (disco, sequencial) e uma inserção na memtable (memória). Nada no disco é editado. A leitura vai do mais novo ao mais antigo, e a primeira versão encontrada ganha, mesmo que seja um tombstone. O intervalo de chaves, o Bloom filter e o índice esparso de cada SSTable ficam na memória, então descartar uma tabela é barato.</figcaption>
+  </figure>
+</section>
+
+<section aria-labelledby="w-h">
+  <span class="eyebrow">Saída real do LsmTreeDemo · Cenário 1</span>
+  <h2 id="w-h">O caminho da escrita</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">LsmTree.java</span>
+<pre><span class="k">private void</span> write(Entry e) {
+    <span class="k">if</span> (wal != <span class="k">null</span>) wal.append(e);   <span class="c">// 1. log primeiro</span>
+    memtable.put(e.key(), e);         <span class="c">// 2. memória</span>
+    <span class="k">if</span> (memtable.size() &gt;= memtableMaxEntries) flush();
+}
+
+<span class="c">// delete é uma escrita: valor nulo = tombstone</span>
+<span class="k">public void</span> delete(String key) {
+    write(<span class="k">new</span> Entry(key, <span class="k">null</span>, ++seq));
+}
+
+<span class="k">public</span> SSTable flush() {
+    <span class="hl">SSTable t = <span class="k">new</span> SSTable(nextTableId++,</span>
+    <span class="hl">        <span class="k">new</span> ArrayList&lt;&gt;(memtable.values()), 0);</span>
+    memtable = <span class="k">new</span> TreeMap&lt;&gt;();
+    <span class="k">if</span> (wal != <span class="k">null</span>) wal.truncate();   <span class="c">// já está no disco</span>
+    compaction.onFlush(t, <span class="k">this</span>);
+    <span class="k">return</span> t;
+}</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 1 do LsmTreeDemo (memtable de 4)</span>
+<pre data-out>  put user:duda BA   → WAL (append) → memtable [duda]
+  put user:ana SP    → WAL (append) → memtable [ana, duda]
+  put user:caio MG   → WAL (append) → memtable [ana, caio, duda]
+  put user:bia RJ    → WAL (append) → memtable cheia (4 entradas)
+  memtable cheia → FLUSH → SST-1, imutável: ana=SP bia=RJ caio=MG duda=BA
+      índice esparso [user:ana] · bloom 8 bytes · chaves user:ana..user:duda · WAL zerado
+
+  put user:ana PR    → WAL (append) → memtable [ana]
+  put user:eva RS    → WAL (append) → memtable [ana, eva]
+  del user:bia       → WAL (append) → memtable [ana, bia✝, eva]
+  put user:fabio SC  → WAL (append) → memtable cheia (4 entradas)
+  memtable cheia → FLUSH → SST-2, imutável: ana=PR bia=✝ eva=RS fabio=SC
+      índice esparso [user:ana] · bloom 8 bytes · chaves user:ana..user:fabio · WAL zerado
+
+  put user:gabi PE   → WAL (append) → memtable [gabi]
+  put user:hugo AM   → WAL (append) → memtable [gabi, hugo]
+  put user:ana AC    → WAL (append) → memtable [ana, gabi, hugo]
+  put user:ivo GO    → WAL (append) → memtable cheia (4 entradas)
+  memtable cheia → FLUSH → SST-3, imutável: ana=AC gabi=PE hugo=AM ivo=GO
+      índice esparso [user:ana] · bloom 8 bytes · chaves user:ana..user:ivo · WAL zerado
+
+  put user:joao PA   → WAL (append) → memtable [joao]
+  put user:caio MS   → WAL (append) → memtable [caio, joao]
+  14 escritas · 3 SSTables no disco · 2 na memtable</pre>
+      <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+        <div class="note"><h3>Por que é rápido</h3><p>Disco (e SSD) é muito mais rápido em escrita sequencial do que aleatória. A LSM tree transforma toda escrita em sequencial: append no WAL e, no flush, um arquivo inteiro de uma vez. Nenhuma busca no disco acontece para escrever.</p></div>
+        <div class="note"><h3>Ordenada na memória</h3><p>A memtable é uma árvore ordenada (aqui, <code>TreeMap</code>; no RocksDB, uma skip list). Por isso o flush já sai ordenado, e a SSTable nasce pronta para busca binária.</p></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="r-h">
+  <span class="eyebrow">Saída real do LsmTreeDemo · Cenário 2</span>
+  <h2 id="r-h">O caminho da leitura</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">LsmTree.java · lookup</span>
+<pre>Entry inMem = memtable.get(key);
+<span class="k">if</span> (inMem != <span class="k">null</span>) <span class="k">return</span> inMem;            <span class="c">// mais nova de todas</span>
+
+<span class="k">for</span> (SSTable t : compaction.readOrder(key)) {  <span class="c">// nova → antiga, já filtrada por min..max</span>
+    <span class="hl"><span class="k">if</span> (useBloom &amp;&amp; !t.mightContain(key)) <span class="k">continue</span>;  <span class="c">// sem disco</span></span>
+    Entry e = t.readFromDisk(key);             <span class="c">// 1 bloco</span>
+    <span class="k">if</span> (e != <span class="k">null</span>) <span class="k">return</span> e;                   <span class="c">// valor OU tombstone: para</span>
+}
+<span class="k">return null</span>;</pre>
+    </div>
+    <div class="codecol">
+      <span class="file-tag">Cenário 2 do LsmTreeDemo</span>
+<pre data-out>  get(user:caio) = MS · 0 bloco(s) lido(s)
+      memtable: achou MS (seq 14)
+  get(user:ana) = AC · 1 bloco(s) lido(s)
+      memtable: não tem
+      SST-3: bloom diz TALVEZ → lê bloco 0 → achou AC (seq 11)
+  get(user:duda) = BA · 1 bloco(s) lido(s)
+      memtable: não tem
+      SST-3: bloom diz NÃO → pula, sem ler disco
+      SST-2: bloom diz NÃO → pula, sem ler disco
+      SST-1: bloom diz TALVEZ → lê bloco 0 → achou BA (seq 1)
+  get(user:bia) = não existe · 1 bloco(s) lido(s)
+      memtable: não tem
+      SST-3: bloom diz NÃO → pula, sem ler disco
+      SST-2: bloom diz TALVEZ → lê bloco 0 → achou <span class="hl">TOMBSTONE (seq 7) → apagada, para aqui</span>
+  get(user:carla) = não existe · 0 bloco(s) lido(s)
+      memtable: não tem
+      SST-3: bloom diz NÃO → pula, sem ler disco
+      SST-2: bloom diz NÃO → pula, sem ler disco
+      SST-1: bloom diz NÃO → pula, sem ler disco
+  get(user:zeca) = não existe · 0 bloco(s) lido(s)
+      memtable: não tem
+      nenhuma SSTable cobre essa chave (fora de min..max)</pre>
+    </div>
+  </div>
+  <p>A primeira versão encontrada é a resposta, porque está numa fonte mais nova que todas as que vêm depois. Por isso um tombstone encerra a busca: a versão RJ de <code>user:bia</code> continua na SST-1, mas ninguém a vê. E por isso a ordem de leitura é sagrada: se uma tabela antiga fosse lida antes de uma nova, um valor apagado ou sobrescrito voltaria.</p>
+</section>
+
+<section aria-labelledby="c-h">
+  <span class="eyebrow">Saída real do LsmTreeDemo · Cenário 3</span>
+  <h2 id="c-h">Crash: a memtable some, o WAL fica</h2>
+  <div class="split">
+    <div class="table-wrap">
+      <table class="num">
+        <thead><tr><th>1.050 escritas, nenhuma virou SSTable ainda</th><th>fsyncs</th><th>Recuperadas</th><th>Perdidas</th></tr></thead>
+        <tbody>
+          <tr><td>Sem WAL</td><td>0</td><td>0</td><td><span class="pill bad">1.050</span></td></tr>
+          <tr><td>WAL, fsync a cada escrita</td><td>1.050</td><td>1.050</td><td><span class="pill ok">0</span></td></tr>
+          <tr class="us"><td>WAL, fsync a cada 100 (group commit)</td><td>10</td><td>1.000</td><td><span class="pill warn">50</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O fsync é o que custa</h3><p>Um <code>write()</code> para no cache do sistema operacional e volta na hora. Só o <code>fsync</code> garante que o dado chegou ao disco, e ele espera o dispositivo. Agrupar escritas num fsync (group commit) divide esse custo entre muitas.</p></div>
+      <div class="note"><h3>Cada banco escolhe um ponto</h3><p>Cassandra usa <code>commitlog_sync: periodic</code> por padrão (fsync a cada 10 s; a réplica compensa o risco). RocksDB deixa por escrita (<code>WriteOptions.sync</code>). No Postgres, é o <code>synchronous_commit</code>. É o mesmo dilema de durabilidade de qualquer banco, não só de LSM.</p></div>
+      <div class="note"><h3>O WAL é curto</h3><p>Depois do flush, os dados estão numa SSTable e o log é descartado. Recuperar é reaplicar só o que ainda estava na memtable: segundos, não horas.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="nc-h">
+  <span class="eyebrow">Saída real do LsmTreeDemo · Cenário 4</span>
+  <h2 id="nc-h">Sem compaction, as tabelas só se acumulam</h2>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>200 mil escritas em 20 mil chaves, memtable de 500</th><th>SSTables</th><th>Blocos lidos por get (chave existe)</th><th>Blocos lidos por get (não existe)</th><th>Disco ÷ dados vivos</th></tr></thead>
+      <tbody>
+        <tr><td>Sem Bloom filter</td><td>396</td><td><span class="pill bad">39,42</span></td><td><span class="pill bad">355,60</span></td><td>9,9×</td></tr>
+        <tr class="us"><td>Com Bloom filter (1%)</td><td>396</td><td>1,38</td><td>3,66</td><td><span class="pill warn">9,9×</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>Como as chaves são atualizadas ao acaso, toda tabela cobre quase o intervalo inteiro, e o filtro por min..max não ajuda. Sem Bloom filter, uma chave ausente lê um bloco de quase cada uma das 396 tabelas. Com ele, sobram as leituras à toa dos falsos positivos (~1% de cada tabela). Mas o filtro não resolve o resto: o disco guarda as cerca de 10 versões de cada chave, e um scan precisa juntar centenas de tabelas. É para isso que existe a compaction.</p>
+</section>
+
+<section aria-labelledby="cs-h">
+  <span class="eyebrow">Saída real do LsmTreeDemo · Cenário 5</span>
+  <h2 id="cs-h">Compaction: escolher qual amplificação pagar</h2>
+  <figure>
+    <div class="diagram">
+<svg viewBox="0 0 920 270" role="img" aria-label="Size-tiered: quando há quatro tabelas de tamanho parecido, elas viram uma maior, que sobe de tier. Tabelas de tiers diferentes se sobrepõem em chaves. Leveled: L0 recebe os flushes; L1 e abaixo são sequências ordenadas de tabelas pequenas que não se sobrepõem, cada nível dez vezes maior; uma tabela que desce é juntada só com as tabelas sobrepostas do nível de baixo.">
+<defs><marker id="s1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mk-warn" d="M0 0 L10 5 L0 10 z"/></marker></defs>
+<text class="t-accent" x="20" y="22">SIZE-TIERED · JUNTA TABELAS DE TAMANHO PARECIDO</text>
+<text class="t-accent" x="480" y="22">LEVELED · UMA SEQUÊNCIA ORDENADA POR NÍVEL</text>
+<line class="divider" x1="460" y1="10" x2="460" y2="260"/>
+<text class="t-small" x="20" y="54">T0</text>
+<rect class="sbox" x="50" y="40" width="40" height="22" rx="4"/><rect class="sbox" x="96" y="40" width="40" height="22" rx="4"/><rect class="sbox" x="142" y="40" width="40" height="22" rx="4"/><rect class="sbox" x="188" y="40" width="40" height="22" rx="4"/>
+<path class="edge-warn" d="M140 64 C 140 80, 140 84, 140 94" marker-end="url(#s1)"/><text class="t-warn" x="150" y="86">4 → 1</text>
+<text class="t-small" x="20" y="114">T1</text>
+<rect class="sbox" x="50" y="98" width="120" height="24" rx="4"/><rect class="sbox" x="176" y="98" width="120" height="24" rx="4"/><rect class="sbox" x="302" y="98" width="120" height="24" rx="4"/>
+<text class="t-small" x="20" y="164">T2</text>
+<rect class="sbox" x="50" y="148" width="372" height="28" rx="5"/>
+<text class="t-small" x="20" y="206">cada tabela cobre quase todas as chaves (a..z)</text>
+<text class="t-ok" x="20" y="232">escrita baixa: cada byte é reescrito uma vez por tier</text>
+<text class="t-bad" x="20" y="252">espaço e scans altos: versões espalhadas pelos tiers</text>
+<text class="t-small" x="480" y="54">L0</text>
+<rect class="sbox" x="510" y="40" width="80" height="22" rx="4"/><rect class="sbox" x="596" y="40" width="80" height="22" rx="4"/><text class="t-small" x="684" y="55">sobrepostas (flush)</text>
+<text class="t-small" x="480" y="104">L1</text>
+<rect class="sbox" x="510" y="90" width="66" height="22" rx="4"/><rect class="sbox-acc" x="580" y="90" width="66" height="22" rx="4"/><rect class="sbox" x="650" y="90" width="66" height="22" rx="4"/><rect class="sbox" x="720" y="90" width="66" height="22" rx="4"/>
+<text class="t-mono" x="613" y="105" text-anchor="middle">f..k</text>
+<text class="t-small" x="792" y="105">até 10 tabelas</text>
+<text class="t-small" x="480" y="154">L2</text>
+<g><rect class="sbox" x="510" y="140" width="26" height="22" rx="3"/><rect class="sbox" x="539" y="140" width="26" height="22" rx="3"/><rect class="sbox" x="568" y="140" width="26" height="22" rx="3"/><rect class="sbox-warn" x="597" y="140" width="26" height="22" rx="3"/><rect class="sbox-warn" x="626" y="140" width="26" height="22" rx="3"/><rect class="sbox" x="655" y="140" width="26" height="22" rx="3"/><rect class="sbox" x="684" y="140" width="26" height="22" rx="3"/><rect class="sbox" x="713" y="140" width="26" height="22" rx="3"/><rect class="sbox" x="742" y="140" width="26" height="22" rx="3"/><rect class="sbox" x="771" y="140" width="26" height="22" rx="3"/></g>
+<text class="t-small" x="806" y="155">até 100</text>
+<path class="edge-warn" d="M613 112 C 613 124, 624 128, 624 138" marker-end="url(#s1)"/>
+<text class="t-small" x="480" y="190">f..k desce e reescreve só as 2 tabelas de L2 que ela cobre</text>
+<text class="t-ok" x="480" y="232">espaço e leitura baixos: ≤ 1 tabela por nível por chave</text>
+<text class="t-bad" x="480" y="252">escrita alta: cada descida reescreve ~10 tabelas abaixo</text>
+</svg>
+    </div>
+    <figcaption>As duas estratégias mais comuns. Size-tiered espera juntar várias tabelas parecidas e as funde de uma vez: pouca reescrita, mas a mesma chave fica espalhada por vários tiers. Leveled mantém cada nível como uma única sequência ordenada, partida em tabelas pequenas: uma chave está em no máximo uma tabela por nível, mas manter essa ordem exige reescrever o nível de baixo a cada descida.</figcaption>
+  </figure>
+  <div class="table-wrap">
+    <table class="num">
+      <thead><tr><th>Mesma carga do cenário 4</th><th>Tabelas</th><th>Forma</th><th>Escrita</th><th>Espaço</th><th>Filtros por get</th><th>Blocos (existe)</th><th>Blocos (não existe)</th><th>Scan de 100 lê</th></tr></thead>
+      <tbody>
+        <tr><td>Sem compaction</td><td>396</td><td>396 tabelas</td><td>1,0×</td><td><span class="pill bad">9,9×</span></td><td><span class="pill bad">197,5</span></td><td>1,38</td><td>3,66</td><td><span class="pill bad">357</span></td></tr>
+        <tr><td>Size-tiered (4)</td><td>6</td><td>T1:3 T3:2 T4:1</td><td><span class="pill ok">3,4×</span></td><td>2,9×</td><td>4,8</td><td>1,03</td><td>0,06</td><td>6</td></tr>
+        <tr class="us"><td>Leveled (fanout 10)</td><td>50</td><td>L1:10 L2:40</td><td><span class="pill warn">5,9×</span></td><td><span class="pill ok">1,2×</span></td><td>1,7</td><td>1,01</td><td>0,02</td><td><span class="pill ok">2</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="notes">
+    <div class="note"><h3>As três amplificações</h3><p><b>Escrita</b>: bytes gravados em SSTables por byte que o usuário escreveu (o WAL soma mais 1× em todas). <b>Leitura</b>: quanto se lê por consulta. <b>Espaço</b>: disco ocupado por byte de dado vivo. Nenhuma estratégia minimiza as três ao mesmo tempo (a "conjectura RUM").</p></div>
+    <div class="note"><h3>Size-tiered para escrita pesada</h3><p>Logs, métricas, eventos: muita escrita, pouca leitura e pouca atualização. É o padrão do Cassandra (STCS). O risco é o espaço: juntar as maiores tabelas pede espaço livre do tamanho delas.</p></div>
+    <div class="note"><h3>Leveled para leitura e atualização</h3><p>Padrão do LevelDB e do RocksDB. Com mais níveis, a escrita sobe (cerca de fanout por nível: dados de produção chegam a 10–30×), mas a leitura e o espaço ficam limitados. Os SSDs agradecem o espaço e reclamam da escrita.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="t-h">
+  <span class="eyebrow">Saída real do LsmTreeDemo · Cenário 6</span>
+  <h2 id="t-h">Tombstones: delete também é escrita</h2>
+  <div class="split">
+    <div class="codecol">
+      <span class="file-tag">a LSM tree usada como fila</span>
+<pre data-out>  10.000 tarefas enfileiradas, 9.990 consumidas (deletadas). "Próximas 10 tarefas":
+    antes da compaction: 10 linhas devolvidas, 9.990 entradas lidas, 4.990 tombstones pulados · 4.990 tombstones em disco
+    depois da compaction completa: 10 linhas, 10 entradas lidas, 0 tombstones · 0 tombstones em disco</pre>
+      <p class="hint">Metade dos tombstones já tinha sumido: os que chegam ao último nível, sem nenhuma versão mais antiga abaixo, são descartados na compaction normal. Os outros esperam.</p>
+    </div>
+    <div class="notes" style="grid-template-columns:minmax(0,1fr)">
+      <div class="note"><h3>O antipadrão da fila</h3><p>Inserir no fim e apagar do começo deixa um rastro de tombstones exatamente onde a próxima leitura começa. Cada "me dá as próximas 10" passa por cima de milhares deles. No Cassandra, passar de <code>tombstone_failure_threshold</code> (100 mil) faz a consulta falhar.</p></div>
+      <div class="note"><h3>Por que não apagar o tombstone logo</h3><p>Ele precisa existir enquanto alguma tabela mais antiga tiver a chave; senão, o valor velho reaparece. Em banco replicado, também enquanto uma réplica que estava fora puder trazer o valor de volta: o <code>gc_grace_seconds</code> do Cassandra (10 dias por padrão).</p></div>
+      <div class="note"><h3>Alternativas</h3><p>Usar uma fila de verdade (<a href="https://flaviolovatti.github.io/system-design-learning/messaging/13-dead-letter-queue.html">Fila com dead-letter queue (system-design-learning, 13)</a>), particionar por tempo e apagar partições inteiras, ou TTL com compaction por janela de tempo (TWCS), que descarta arquivos inteiros quando expiram.</p></div>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="bt-h">
+  <span class="eyebrow">Escolhendo</span>
+  <h2 id="bt-h">LSM tree × B-tree</h2>
+  <div class="table-wrap">
+    <table>
+      <thead><tr><th></th><th>LSM tree</th><th>B-tree (Postgres, MySQL/InnoDB)</th></tr></thead>
+      <tbody>
+        <tr><td>Escrita</td><td>sequencial: append no WAL e arquivos inteiros no flush. Vazão alta e estável</td><td>no lugar: acha a página e a regrava. Mudar 100 bytes regrava a página de 8 a 16 KB</td></tr>
+        <tr><td>Leitura pontual</td><td>memtable + uma consulta por tabela/nível; Bloom filters evitam quase todas</td><td>um caminho da raiz até a folha (3 ou 4 páginas, as de cima em cache)</td></tr>
+        <tr><td>Scan de intervalo</td><td>merge de várias fontes ordenadas</td><td>folhas encadeadas, em ordem: muito bom</td></tr>
+        <tr><td>Espaço</td><td>versões velhas até a compaction; compressão boa (arquivos imutáveis)</td><td>páginas com espaço livre (fragmentação) depois de muitas mudanças</td></tr>
+        <tr><td>Custo escondido</td><td>compaction em segundo plano: disputa disco e CPU, causa picos de latência</td><td>splits de página, vacuum (Postgres), escrita aleatória</td></tr>
+        <tr><td>Escolha típica</td><td>muita escrita, séries temporais, chave-valor em escala (Cassandra, RocksDB)</td><td>muita leitura, transações, consultas variadas (bancos relacionais)</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p>A diferença real costuma ser menor do que a teoria sugere: o RocksDB é usado como motor do MySQL (MyRocks, no Facebook) e do CockroachDB (via Pebble), e B-trees com bom cache aguentam muita escrita. A pergunta útil é qual custo o seu padrão de acesso paga mais: escritas aleatórias ou leituras espalhadas.</p>
+</section>
+
+<section aria-labelledby="cases-h">
+  <span class="eyebrow">No mundo real</span>
+  <h2 id="cases-h">Como o mercado usa</h2>
+  <p>Casos amplamente documentados, ligados aos cenários do demo. Detalhes de versão mudam; o raciocínio é o que importa.</p>
+  <div class="cases">
+    <div class="case"><span class="who">O'Neil et al. (1996) · Bigtable (2006) · HBase</span><h3>De onde vem o desenho</h3>
+      <p><b>Problema:</b> índices atualizados no lugar viram escrita aleatória quando a taxa de inserção é alta.</p>
+      <p><b>Escolha:</b> o artigo da LSM-tree propôs acumular mudanças na memória e juntá-las em componentes ordenados no disco. O Bigtable deu a forma usada até hoje: log de commit, memtable, SSTables imutáveis no GFS e compactions <i>minor</i> (flush) e <i>major</i> (tudo numa tabela). O HBase é a versão aberta, sobre HDFS.</p>
+      <p><b>Trade-off:</b> é o cenário 1 e o cenário 4: escrita sequencial e barata, mas, sem compaction, cada chave acaba em dezenas de arquivos (396 tabelas e 9,9× de espaço).</p></div>
+    <div class="case"><span class="who">Facebook · RocksDB e MyRocks</span><h3>Leveled para economizar disco</h3>
+      <p><b>Problema:</b> bancos MySQL grandes em SSD, com InnoDB, gastavam muito espaço com páginas meio vazias e escreviam páginas inteiras para mudar poucos bytes.</p>
+      <p><b>Escolha:</b> o RocksDB (fork do LevelDB) virou motor do MySQL no MyRocks, com compaction leveled e compressão por nível. Arquivos imutáveis comprimem melhor que páginas editadas no lugar.</p>
+      <p><b>Trade-off:</b> é a linha leveled do cenário 5: espaço de 1,2× contra 2,9× do size-tiered, pago com 5,9× de escrita e CPU de compaction.</p></div>
+    <div class="case"><span class="who">Cassandra · STCS, LCS e TWCS</span><h3>A estratégia é escolhida por tabela</h3>
+      <p><b>Problema:</b> a mesma instalação guarda tabelas de perfis (muita atualização e leitura) e de métricas (só inserção, com TTL).</p>
+      <p><b>Escolha:</b> size-tiered (STCS) para escrita pesada, leveled (LCS) para leitura e atualização, e time-window (TWCS) para séries temporais: cada janela de tempo vira um arquivo, e quando todo o conteúdo expira o arquivo inteiro é apagado, sem reescrever nada.</p>
+      <p><b>Trade-off:</b> o TWCS só funciona se os dados chegarem em ordem de tempo e não forem atualizados depois; uma escrita atrasada mistura janelas. É a saída sugerida no cenário 6 para quem usaria a tabela como fila.</p></div>
+    <div class="case"><span class="who">ScyllaDB</span><h3>A compaction como cidadã de primeira classe</h3>
+      <p><b>Problema:</b> a compaction compete por disco e CPU com as leituras; deixar tudo para o administrador ajustar à mão gera picos de latência.</p>
+      <p><b>Escolha:</b> mesmo formato de dados do Cassandra, com um núcleo por shard e um agendador que dá à compaction a parcela de recursos proporcional ao atraso acumulado (backlog), em vez de um limite fixo de banda.</p>
+      <p><b>Trade-off:</b> com muita dívida de compaction, as escritas continuam rápidas, mas as leituras pagam mais tabelas por consulta, como o "sem compaction" do cenário 5 (197,5 filtros por get).</p></div>
+    <div class="case"><span class="who">CockroachDB · Pebble</span><h3>Frear a escrita antes que a leitura degrade</h3>
+      <p><b>Problema:</b> uma rajada de escrita cria arquivos em L0 mais rápido do que a compaction desce; cada arquivo a mais em L0 é mais uma tabela por leitura.</p>
+      <p><b>Escolha:</b> o Pebble, motor em Go compatível com o formato do RocksDB, e um controle de admissão no banco que reduz a taxa de escrita quando L0 cresce. É backpressure (<a href="https://flaviolovatti.github.io/system-design-learning/resilience/32-backpressure-load-shedding.html">Backpressure e load shedding (system-design-learning, 32)</a>) aplicado ao armazenamento.</p>
+      <p><b>Trade-off:</b> segurar a escrita na entrada aumenta a latência de escrita, mas evita a alternativa: um write stall no motor e leituras que leem dezenas de arquivos.</p></div>
+    <div class="case"><span class="who">WiscKey (FAST 2016) · BlobDB · Badger</span><h3>Separar chave de valor</h3>
+      <p><b>Problema:</b> com valores grandes, cada compaction reescreve kilobytes de valor só para reordenar as chaves.</p>
+      <p><b>Escolha:</b> a LSM guarda só a chave e um ponteiro; o valor vai para um log à parte. O RocksDB oferece isso como BlobDB, e o Badger (Go) nasceu dessa ideia.</p>
+      <p><b>Trade-off:</b> a amplificação de escrita cai muito para valores grandes, mas scans viram leituras aleatórias no log de valores, e o log precisa da sua própria coleta de lixo.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="cfg-h">
+  <span class="eyebrow">Ferramentas</span>
+  <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. Os parâmetros de Bloom filter estão no <a href="../nivel-3/07-bloom-filter.html">exemplo 07</a>.</p>
+  <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
+  <div class="table-wrap"><table class="cfg">
+    <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
+    <tbody>
+      <tr><td>RocksDB</td><td class="param"><code>write_buffer_size</code> · <code>max_write_buffer_number</code></td><td>tamanho de cada memtable e quantas podem existir (a ativa mais as que esperam flush)</td><td>64 MB · 2</td><td>memtable grande demais deixa o replay do WAL lento depois de um crash; pequena demais gera muitos arquivos em L0</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>level0_file_num_compaction_trigger</code></td><td>quantos arquivos em L0 disparam a compaction para L1</td><td>4</td><td>todo arquivo de L0 cobre qualquer chave: cada um a mais é mais uma tabela por leitura</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>level0_slowdown_writes_trigger</code> · <code>level0_stop_writes_trigger</code></td><td>com tantos arquivos em L0, as escritas são atrasadas e depois paradas (write stall)</td><td>20 · 36</td><td>subir os limites para "resolver" o stall só adia o problema e piora a leitura</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>soft_pending_compaction_bytes_limit</code> · <code>hard_…</code></td><td>freio pela dívida de compaction estimada em bytes</td><td>64 GB · 256 GB</td><td>disco lento com escrita constante chega ao limite rígido e para todas as escritas</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>max_bytes_for_level_base</code> · <code>max_bytes_for_level_multiplier</code></td><td>tamanho de L1 e quanto cada nível cresce (o fanout do cenário 5)</td><td>256 MB · 10</td><td>multiplicador maior reduz níveis e espaço, mas aumenta a escrita por descida</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>level_compaction_dynamic_level_bytes</code></td><td>dimensiona os níveis a partir do último, mantendo o espaço perto de 1,1×</td><td>ligado nas versões recentes (antes era desligado)</td><td>bancos antigos criados sem ele não mudam de forma sozinhos</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>compaction_style</code></td><td>leveled, universal (tiered) ou FIFO (apaga os arquivos mais velhos)</td><td>leveled</td><td>FIFO é só para dados descartáveis: não há merge, versões velhas ficam até o arquivo sair</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>max_background_jobs</code> · <code>rate_limiter</code></td><td>quantas threads fazem flush e compaction, e quanta banda de disco elas podem usar</td><td>2 · sem limite</td><td>poucas threads acumulam dívida; banda sem limite rouba latência das leituras</td></tr>
+      <tr><td>RocksDB</td><td class="param"><code>enable_blob_files</code> · <code>min_blob_size</code></td><td>separação de chave e valor (BlobDB): valores acima do mínimo vão para arquivos de blob</td><td>desligado</td><td>ligar para valores pequenos só acrescenta uma leitura indireta</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>compaction = {'class': …}</code></td><td>STCS, LCS, TWCS (e, no 5.0, a UCS)</td><td>STCS</td><td>trocar a estratégia de uma tabela grande dispara a reescrita de tudo</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>min_threshold</code> · <code>max_threshold</code> (STCS)</td><td>quantas tabelas parecidas juntar de uma vez</td><td>4 · 32</td><td>a junção das maiores tabelas pede espaço livre do tamanho delas</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>compaction_window_unit</code> · <code>compaction_window_size</code> (TWCS)</td><td>tamanho da janela de tempo de cada arquivo</td><td>DAYS · 1</td><td>janelas pequenas demais com TTL longo deixam milhares de arquivos</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>gc_grace_seconds</code></td><td>quanto tempo um tombstone fica antes de poder ser descartado na compaction</td><td>864000 (10 dias)</td><td>sem repair dentro desse prazo, uma réplica atrasada "ressuscita" o dado apagado</td></tr>
+      <tr><td>Cassandra</td><td class="param"><code>tombstone_warn_threshold</code> · <code>tombstone_failure_threshold</code></td><td>avisa e depois aborta a consulta que passa por tombstones demais</td><td>1000 · 100000</td><td>é o cenário 6 em produção: a fila em tabela funciona no teste e falha com volume</td></tr>
+      <tr><td>HBase</td><td class="param"><code>hbase.hregion.memstore.flush.size</code></td><td>tamanho da memstore que dispara o flush para um HFile</td><td>128 MB</td><td>muitas regiões por servidor dividem a memória e geram flushes pequenos</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section aria-labelledby="prod-h">
+  <span class="eyebrow">Operação</span>
+  <h2 id="prod-h">Em produção</h2>
+  <div class="notes">
+    <div class="note"><h3>Vigie a dívida de compaction</h3><p>Arquivos em L0, bytes pendentes de compaction e tempo em write stall são os primeiros sinais. Quando a compaction não acompanha, a escrita continua rápida por um tempo e a leitura piora aos poucos, como no "sem compaction" do cenário 5.</p></div>
+    <div class="note"><h3>Reserve disco livre</h3><p>A compaction escreve o arquivo novo antes de apagar os velhos. Com size-tiered, juntar as maiores tabelas pode pedir espaço livre do tamanho delas; com leveled, bem menos. Disco a 90% numa LSM é emergência, não aviso.</p></div>
+    <div class="note"><h3>Limite a banda, mas não demais</h3><p>Compaction sem limite causa picos de latência de leitura; limitada demais, acumula dívida. Ajuste olhando o p99 de leitura e a dívida juntos.</p></div>
+    <div class="note"><h3>Modele para evitar tombstones</h3><p>Partições por tempo apagadas inteiras, TTL com TWCS, nada de fila em tabela (use uma fila, <a href="https://flaviolovatti.github.io/system-design-learning/messaging/13-dead-letter-queue.html">Fila com dead-letter queue (system-design-learning, 13)</a>). No cenário 6, ler 10 tarefas custa 9.990 entradas.</p></div>
+    <div class="note"><h3>Repair dentro do prazo</h3><p>No Cassandra, o repair precisa completar dentro do <code>gc_grace_seconds</code>. Fora disso, o tombstone some de uma réplica e a outra, que perdeu o delete, devolve o dado (<a href="https://flaviolovatti.github.io/system-design-learning/partitioning/24-merkle-anti-entropy.html">Merkle tree e anti-entropy (system-design-learning, 24)</a>).</p></div>
+    <div class="note"><h3>Carga em massa sem passar pela memtable</h3><p>Para importar muito dado, gere SSTables prontas e ordenadas e ingira os arquivos (RocksDB <code>IngestExternalFile</code>, Cassandra <code>sstableloader</code>). Evita o WAL, os flushes e boa parte da amplificação de escrita.</p></div>
+  </div>
+</section>
+
+<section aria-labelledby="iv-h">
+  <span class="eyebrow">Preparação</span>
+  <h2 id="iv-h">Perguntas que aparecem em entrevista</h2>
+
+  <h3 class="iv-group">Básicas</h3>
+  <details><summary>Como funciona uma LSM tree?</summary>
+    <p>Escritas vão para um WAL (durabilidade) e para uma memtable ordenada na memória. Quando a memtable enche, vira uma SSTable imutável no disco. Leituras procuram na memtable e depois nas SSTables, da mais nova para a mais antiga, e a primeira versão encontrada vence. A compaction junta SSTables em segundo plano para limitar o número de tabelas e descartar versões velhas e tombstones. No cenário 1, 14 escritas viram 3 SSTables e nenhuma edita nada no lugar.</p>
+    <p class="fu"><b>Follow-up:</b> "Por que a memtable é ordenada?" Para o flush gravar a SSTable em ordem de uma vez, sem ordenar no disco, e para permitir scans e índice esparso.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer o WAL e dizer que a escrita "vai para a memória". Sem log, um crash perde tudo o que não virou SSTable.</p></details>
+  <details><summary>Por que as escritas são rápidas?</summary>
+    <p>Porque são sequenciais: append no WAL e, no flush, um arquivo inteiro de uma vez. Não há leitura antes da escrita nem atualização no lugar. Disco e SSD são bem mais rápidos em escrita sequencial do que em aleatória, e arquivos grandes e imutáveis comprimem bem.</p>
+    <p class="fu"><b>Follow-up:</b> "Então a LSM escreve menos bytes que uma B-tree?" Não necessariamente: com leveled, cada byte é reescrito várias vezes (5,9× no cenário 5). Ela escreve mais, mas em sequência.</p>
+    <p class="pit"><b>Erro comum:</b> contar só a escrita do usuário e esquecer a compaction, que é onde está a maior parte da escrita em disco.</p></details>
+  <details><summary>Como funciona o delete?</summary>
+    <p>Grava um tombstone, uma entrada que marca a chave como apagada. Ele esconde as versões antigas nas tabelas mais velhas (no cenário 2, o tombstone de <code>user:bia</code> para a busca antes da versão RJ) e só pode ser descartado na compaction quando nenhuma tabela mais antiga, e nenhuma réplica atrasada, ainda tiver a chave.</p>
+    <p class="fu"><b>Follow-up:</b> "Apagar libera espaço?" Não na hora: o delete ocupa espaço até a compaction juntar o tombstone com as versões antigas e descartar os dois.</p>
+    <p class="pit"><b>Erro comum:</b> achar que apagar muito deixa o banco mais leve. No curto prazo, deixa as leituras daquele intervalo mais lentas.</p></details>
+  <details><summary>O que acontece num crash?</summary>
+    <p>A memtable se perde, mas as escritas dela estão no WAL e são reaplicadas na volta. O que se perde depende do fsync: no cenário 3, sem WAL se perdem as 1.050 escritas; com fsync a cada escrita, nenhuma (1.050 fsyncs); com group commit a cada 100, 10 fsyncs e as 50 últimas em risco. As SSTables são imutáveis e só entram no manifesto quando completas.</p>
+    <p class="fu"><b>Follow-up:</b> "Quando o WAL pode ser apagado?" Depois que a memtable que ele protege virou SSTable durável.</p>
+    <p class="pit"><b>Erro comum:</b> dizer que "o WAL garante durabilidade" sem falar do fsync. Um append no buffer do sistema operacional não sobrevive a uma queda de energia.</p></details>
+
+  <h3 class="iv-group">Aprofundamento</h3>
+  <details><summary>Como uma leitura não fica lenta com muitas SSTables?</summary>
+    <p>Cada SSTable tem na memória o intervalo de chaves, um Bloom filter (<a href="../nivel-3/07-bloom-filter.html">exemplo 07</a>) e um índice esparso. A maioria das tabelas é descartada sem tocar o disco, e nas outras só um bloco é lido. No cenário 4, sem filtro uma chave ausente lê 355,60 blocos; com ele, 3,66. A compaction limita quantas tabelas existem: no leveled, no máximo uma candidata por nível.</p>
+    <p class="fu"><b>Follow-up:</b> "E um scan de intervalo?" O filtro não ajuda; o scan junta todas as tabelas que cruzam o intervalo: 357 sem compaction, 6 com size-tiered e 2 com leveled.</p>
+    <p class="pit"><b>Erro comum:</b> achar que o Bloom filter resolve tudo. Ele não reduz espaço nem o custo de scans; só a compaction faz isso.</p></details>
+  <details><summary>Size-tiered ou leveled?</summary>
+    <p>Size-tiered junta tabelas de tamanho parecido: pouca reescrita (3,4× no cenário 5), mas 2,9× de espaço e mais tabelas por leitura. Leveled mantém cada nível como uma sequência ordenada: 1,2× de espaço e no máximo uma tabela por nível, pagando 5,9× de escrita. Escrita pesada e pouca leitura: tiered. Leitura e atualização: leveled.</p>
+    <p class="fu"><b>Follow-up:</b> "E para séries temporais com TTL?" Nenhuma das duas: compaction por janela de tempo (TWCS), que apaga arquivos inteiros quando expiram.</p>
+    <p class="pit"><b>Erro comum:</b> escolher pela fama ("leveled é melhor") sem olhar a razão leitura/escrita e o espaço disponível.</p></details>
+  <details><summary>Quais são as três amplificações?</summary>
+    <p>Escrita (bytes gravados no disco por byte do usuário), leitura (quanto se lê por consulta) e espaço (disco por byte de dado vivo). Não dá para minimizar as três ao mesmo tempo: sem compaction, a escrita é 1,0× e o espaço 9,9×; com leveled, o espaço cai para 1,2× e a escrita sobe para 5,9×.</p>
+    <p class="fu"><b>Follow-up:</b> "Qual delas importa mais num SSD?" A de escrita, porque desgasta o SSD e disputa banda; a de espaço, porque custa dinheiro. Por isso o ajuste depende do que é mais caro em cada caso.</p>
+    <p class="pit"><b>Erro comum:</b> esquecer o WAL na conta de escrita: ele soma mais 1× a qualquer estratégia.</p></details>
+  <details><summary>Por que não descartar o tombstone logo?</summary>
+    <p>Enquanto alguma tabela mais antiga tiver a chave, apagar o tombstone faz o valor velho reaparecer. No cenário 6, metade dos tombstones (os que chegaram ao último nível) já tinha sido descartada; os outros esperam. Em banco replicado, também é preciso esperar que réplicas atrasadas recebam o delete: o <code>gc_grace_seconds</code> do Cassandra, 10 dias por padrão.</p>
+    <p class="fu"><b>Follow-up:</b> "Posso baixar o <code>gc_grace_seconds</code>?" Só se o repair rodar com folga dentro do novo prazo.</p>
+    <p class="pit"><b>Erro comum:</b> zerar o prazo para "limpar" tombstones e ver dados apagados voltarem.</p></details>
+  <details><summary>O que é um write stall?</summary>
+    <p>É o motor freando ou parando as escritas porque a compaction ficou para trás: arquivos demais em L0 (no RocksDB, 20 para atrasar e 36 para parar, por padrão), memtables cheias esperando flush, ou dívida de compaction acima do limite. É um freio de proteção: sem ele, a leitura degradaria sem limite.</p>
+    <p class="fu"><b>Follow-up:</b> "Como evitar?" Mais threads ou banda para compaction, disco mais rápido, ou controle de admissão antes do motor, como faz o CockroachDB.</p>
+    <p class="pit"><b>Erro comum:</b> só subir os limites de stall; isso troca a pausa na escrita por leituras cada vez mais lentas.</p></details>
+  <details><summary>E se os valores forem grandes?</summary>
+    <p>Cada compaction reescreveria os valores só para reordenar as chaves. A saída é separar chave e valor (WiscKey, BlobDB do RocksDB, Badger): a árvore guarda a chave e um ponteiro, e os valores ficam num log à parte, com coleta de lixo própria.</p>
+    <p class="fu"><b>Follow-up:</b> "E o custo?" Scans viram leituras aleatórias no log de valores, e a coleta de lixo do log é mais um trabalho de fundo para dimensionar.</p>
+    <p class="pit"><b>Erro comum:</b> separar valores pequenos, que só ganham uma leitura indireta a mais.</p></details>
+
+  <h3 class="iv-group">Follow-ups do entrevistador</h3>
+  <details><summary>LSM tree ou B-tree para este sistema?</summary>
+    <p>Pergunte pelo padrão de acesso. Muita escrita, chaves novas o tempo todo, séries temporais: LSM. Leituras pontuais e scans frequentes, transações com atualização no lugar: B-tree (<a href="01-btree.html">exemplo 01</a>). Diga o custo escondido de cada um: compaction na LSM (picos de latência, disco) e escrita aleatória e fragmentação na B-tree.</p>
+    <p class="fu"><b>Follow-up:</b> "E o Facebook trocando InnoDB por MyRocks?" O ganho foi principalmente espaço e escrita em SSD, não velocidade de leitura.</p>
+    <p class="pit"><b>Erro comum:</b> responder "LSM é para escrita e B-tree para leitura" e parar aí, sem falar das amplificações.</p></details>
+  <details><summary>O banco ficou lento depois de um grande delete. Por quê?</summary>
+    <p>Tombstones. Cada leitura do intervalo apagado passa por eles até a compaction juntar tudo. No cenário 6, ler 10 tarefas lê 9.990 entradas e pula 4.990 tombstones; depois da compaction completa, lê 10.</p>
+    <p class="fu"><b>Follow-up:</b> "Como resolver agora?" Compaction manual do intervalo afetado (com cuidado com o disco) e, a longo prazo, mudar a modelagem: apagar partições inteiras ou usar TTL com TWCS.</p>
+    <p class="pit"><b>Erro comum:</b> procurar o problema no hardware ou no índice, quando a causa é o próprio delete.</p></details>
+  <details><summary>Métricas com retenção de 30 dias: como configurar?</summary>
+    <p>Chave com o tempo, inserção em ordem, TTL de 30 dias e compaction por janela (TWCS com janela de 1 dia, por exemplo). Cada dia vira um arquivo; quando ele inteiro expira, é apagado sem reescrever nada, e não sobra tombstone a pular.</p>
+    <p class="fu"><b>Follow-up:</b> "E se chegarem pontos atrasados?" Eles caem na janela atual e misturam tempos; aceite um atraso limitado ou descarte o que chega fora dele.</p>
+    <p class="pit"><b>Erro comum:</b> usar deletes explícitos para expirar dados antigos, criando milhões de tombstones.</p></details>
+  <details><summary>O p99 de leitura tem picos periódicos. O que você olha?</summary>
+    <p>Se coincidem com compactions ou flushes: disputa de disco e CPU, cache de blocos invalidado por arquivos novos, ou L0 crescendo numa rajada de escrita. Olhe arquivos em L0, bytes pendentes, banda de compaction e o tempo de stall junto com o p99.</p>
+    <p class="fu"><b>Follow-up:</b> "E o ajuste?" Limitar a banda da compaction, espalhar o trabalho (mais threads, compactions menores) e, se for leitura pesada, preferir leveled.</p>
+    <p class="pit"><b>Erro comum:</b> desligar ou atrasar a compaction para tirar os picos; a dívida volta maior.</p></details>
+</section>
+
+<section aria-labelledby="run-h">
+  <span class="eyebrow">Na sua máquina</span>
+  <h2 id="run-h">Rodando o exemplo</h2>
+  <p>Premissas dos números desta página: memtable de 4 entradas nos cenários 1 e 2 e de 500 nos cenários 4 e 5; 200 mil escritas em 20 mil chaves com semente fixa; Bloom filter de 1%; "blocos lidos" contados no disco simulado, não medidos em tempo; amplificação de escrita contada só nas SSTables (o WAL soma mais 1×). A saída do demo é a mesma em toda execução.</p>
+  <p class="hint">Para rodar: no IntelliJ, abra <code>src/main/java/armazenamento/lsmtree/LsmTreeDemo.java</code> e clique em Run. No terminal: <code>./mvnw -q compile exec:java -Dexec.args=02</code>.</p>
+</section>
+
+</main>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+  // ---------- Bloom filter igual ao BloomFilter.forCapacity(n, 0.01) do Java (mesmo hash do exemplo 17) ----------
+  const MASK = (1n << 64n) - 1n, TWO63 = 1n << 63n, TWO64 = 1n << 64n, enc = new TextEncoder();
+  const fnv = (b, s) => { let h = s; for (const x of b) { h ^= BigInt(x); h = (h * 0x100000001b3n) & MASK; } return h; };
+  const fmix = (h) => { h ^= h >> 33n; h = (h * 0xff51afd7ed558ccdn) & MASK; h ^= h >> 33n; h = (h * 0xc4ceb9fe1a85ec53n) & MASK; h ^= h >> 33n; return h; };
+  function positions(key, m, k) {
+    const b = enc.encode(key), h1 = fmix(fnv(b, 0xcbf29ce484222325n)), h2 = fmix(fnv(b, 0x84222325cbf29ce4n)) | 1n, M = BigInt(m), out = [];
+    for (let i = 0; i < k; i++) { const u = (h1 + BigInt(i) * h2) & MASK; const s = u >= TWO63 ? u - TWO64 : u; out.push(Number(((s % M) + M) % M)); }
+    return out;
+  }
+
+  const MEM_MAX = 4;
+  let seq, wal, mem, tables, nextId, walOn, userBytes, pending, flushedUser, written, trace;
+  const size = (e) => e.key.length + (e.value == null ? 0 : e.value.length) + 9;
+
+  function makeTable(entries) {
+    const n = entries.length, m = Math.ceil(-n * Math.log(0.01) / (Math.LN2 * Math.LN2)), k = Math.max(1, Math.round(m / n * Math.LN2));
+    const bits = new Array(m).fill(0);
+    entries.forEach(e => positions(e.key, m, k).forEach(p => bits[p] = 1));
+    return { id: nextId++, entries, bits, m, k, min: entries[0].key, max: entries[entries.length - 1].key };
+  }
+  const mightContain = (t, key) => positions(key, t.m, t.k).every(p => t.bits[p]);
+
+  function write(key, value) {
+    const e = { key, value, seq: ++seq };
+    userBytes += size(e); pending += size(e);
+    if (walOn) wal.push(e);
+    mem.set(key, e);
+    if (mem.size >= MEM_MAX) return flush();
+    return null;
+  }
+  function flush() {
+    if (!mem.size) return null;
+    const entries = [...mem.values()].sort((a, b) => a.key < b.key ? -1 : 1);
+    const t = makeTable(entries);
+    written += entries.reduce((s, e) => s + size(e), 0);
+    tables.unshift(t); mem = new Map(); wal = [];
+    flushedUser += pending; pending = 0;
+    return t;
+  }
+  function compactAll() {
+    if (tables.length < 2) return 0;
+    const best = new Map();
+    for (const t of tables) for (const e of t.entries) { const cur = best.get(e.key); if (!cur || e.seq > cur.seq) best.set(e.key, e); }
+    const merged = [...best.values()].filter(e => e.value != null).sort((a, b) => a.key < b.key ? -1 : 1);
+    const before = tables.length;
+    tables = merged.length ? [makeTable(merged)] : [];
+    written += merged.reduce((s, e) => s + size(e), 0);
+    return before;
+  }
+  function lookup(key) {
+    const steps = [], status = {};
+    if (mem.has(key)) { const e = mem.get(key); steps.push(`memtable: achou ${e.value == null ? "TOMBSTONE" : e.value} (seq ${e.seq})`); return { e, steps, status, memHit: true }; }
+    steps.push("memtable: não tem");
+    for (const t of tables) {
+      if (key < t.min || key > t.max) { status[t.id] = "range"; steps.push(`SST-${t.id}: fora de ${t.min}..${t.max} → pula`); continue; }
+      if (!mightContain(t, key)) { status[t.id] = "bloomno"; steps.push(`SST-${t.id}: bloom diz NÃO → pula, sem disco`); continue; }
+      const e = t.entries.find(x => x.key === key);
+      if (!e) { status[t.id] = "miss"; steps.push(`SST-${t.id}: bloom diz TALVEZ → lê bloco → não está (falso positivo, leitura à toa)`); continue; }
+      status[t.id] = "found";
+      steps.push(`SST-${t.id}: bloom diz TALVEZ → lê bloco → achou ${e.value == null ? "TOMBSTONE: apagada, para aqui" : e.value + " (seq " + e.seq + ")"}`);
+      for (const u of tables) if (!(u.id in status)) status[u.id] = "unread";
+      return { e, steps, status };
+    }
+    return { e: null, steps, status };
+  }
+
+  function reset() {
+    seq = 0; wal = []; mem = new Map(); tables = []; nextId = 1; walOn = true; userBytes = 0; pending = 0; flushedUser = 0; written = 0; trace = null;
+    const ops = [["user:duda", "BA"], ["user:ana", "SP"], ["user:caio", "MG"], ["user:bia", "RJ"], ["user:ana", "PR"], ["user:eva", "RS"], ["user:bia", null], ["user:fabio", "SC"],
+      ["user:gabi", "PE"], ["user:hugo", "AM"], ["user:ana", "AC"], ["user:ivo", "GO"], ["user:joao", "PA"], ["user:caio", "MS"]];
+    ops.forEach(([k, v]) => write(k, v));
+    $("walBtn").setAttribute("aria-pressed", "true"); $("walBtn").textContent = "WAL ligado";
+    say("idle", "Leia <code>user:duda</code>, que só existe na SSTable mais antiga, ou <code>user:bia</code>, que foi apagada.");
+    render();
+  }
+  const say = (cls, html) => { $("msg").className = "msg " + cls; $("msg").innerHTML = html; };
+
+  function render() {
+    const hitKey = trace && trace.e ? trace.e.key : null;
+    $("wal").innerHTML = wal.length ? wal.map(e => `<li class="${e.value == null ? "tomb" : ""}"><span>${esc(e.key.replace("user:", ""))}=${e.value == null ? "✝" : esc(e.value)}</span><span class="s">#${e.seq}</span></li>`).join("") : `<li class="s">vazio (zerado no último flush)</li>`;
+    $("walInfo").textContent = walOn ? "disco · só append" : "desligado";
+    const memE = [...mem.values()].sort((a, b) => a.key < b.key ? -1 : 1);
+    $("mem").innerHTML = memE.length ? memE.map(e => `<li class="${e.value == null ? "tomb" : ""} ${trace && trace.memHit && e.key === hitKey ? "hit" : ""}"><span>${esc(e.key.replace("user:", ""))}=${e.value == null ? "✝" : esc(e.value)}</span><span class="s">#${e.seq}</span></li>`).join("") : `<li class="s">vazia</li>`;
+    $("memInfo").textContent = `memória · ${mem.size}/${MEM_MAX}`;
+    const labels = { range: "fora do intervalo", bloomno: "bloom: não", miss: "bloom: talvez · não está", found: "lida · achou", unread: "nem precisou" };
+    $("tables").innerHTML = tables.length ? tables.map(t => {
+      const st = trace ? trace.status[t.id] || "" : "";
+      const rows = t.entries.map(e => `<li class="${e.value == null ? "tomb" : ""} ${st === "found" && e.key === hitKey ? "hit" : ""}"><span>${esc(e.key.replace("user:", ""))}=${e.value == null ? "✝" : esc(e.value)}</span><span class="s">#${e.seq}</span></li>`).join("");
+      return `<div class="sst ${st}"><div class="hd"><span>SST-${t.id}</span></div><div class="rg">${esc(t.min.replace("user:", ""))}..${esc(t.max.replace("user:", ""))}</div>${st ? `<span class="tag">${labels[st]}</span>` : ""}<ul class="list">${rows}</ul></div>`;
+    }).join("") : `<span class="empty">nenhuma ainda</span>`;
+    $("sU").textContent = userBytes.toLocaleString("pt-BR") + " B";
+    $("sW").textContent = written.toLocaleString("pt-BR") + " B";
+    $("sA").textContent = flushedUser ? (written / flushedUser).toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + "×" : "—";
+    const live = new Map();
+    for (const t of [...tables].reverse()) for (const e of t.entries) live.set(e.key, e);
+    const liveBytes = [...live.values()].filter(e => e.value != null).reduce((s, e) => s + size(e), 0);
+    const disk = tables.reduce((s, t) => s + t.entries.reduce((a, e) => a + size(e), 0), 0);
+    $("sS").textContent = liveBytes ? (disk / liveBytes).toLocaleString("pt-BR", { maximumFractionDigits: 2 }) + "×" : "—";
+  }
+
+  const keyIn = () => { let k = $("k").value.trim().toLowerCase(); if (k && !k.startsWith("user:")) k = "user:" + k; return k; };
+  $("put").addEventListener("click", () => {
+    const k = keyIn(), v = $("v").value.trim() || "?"; if (!k) return;
+    trace = null; const t = write(k, v);
+    say("ok", `<b>${esc(k)} = ${esc(v)}</b> → append no WAL${walOn ? "" : " (desligado!)"} → memtable.` + (t ? ` A memtable encheu: <b>flush → SST-${t.id}</b>, e o WAL foi zerado.` : " Nada no disco foi editado."));
+    render();
+  });
+  $("del").addEventListener("click", () => {
+    const k = keyIn(); if (!k) return;
+    trace = null; const t = write(k, null);
+    say("warn", `Apagar <b>${esc(k)}</b> grava um <b>tombstone</b> (✝). As versões antigas continuam no disco, escondidas.` + (t ? ` Flush → SST-${t.id}.` : ""));
+    render();
+  });
+  $("get").addEventListener("click", () => {
+    const k = keyIn(); if (!k) return;
+    trace = lookup(k);
+    const reads = Object.values(trace.status).filter(s => s === "found" || s === "miss").length;
+    const val = trace.e && trace.e.value != null ? `<b>${esc(trace.e.value)}</b>` : "<b>não existe</b>";
+    say(trace.e && trace.e.value != null ? "ok" : "idle", `get(${esc(k)}) = ${val} · ${reads} bloco(s) lido(s) do disco<ol>${trace.steps.map(s => `<li>${esc(s)}</li>`).join("")}</ol>`);
+    render();
+  });
+  $("flush").addEventListener("click", () => { trace = null; const t = flush(); say(t ? "ok" : "idle", t ? `Flush manual → <b>SST-${t.id}</b> (${t.entries.length} entradas, ordenadas). WAL zerado.` : "A memtable está vazia."); render(); });
+  $("compact").addEventListener("click", () => {
+    trace = null; const n = compactAll();
+    say(n ? "ok" : "idle", n ? `Compaction: ${n} tabelas viraram <b>SST-${tables[0] ? tables[0].id : "—"}</b>. Ficou só a versão mais nova de cada chave; tombstones e versões velhas sumiram (não há tabela mais antiga que precise deles). Os bytes reescritos entram na amplificação de escrita.` : "É preciso ter pelo menos 2 SSTables.");
+    render();
+  });
+  $("rand").addEventListener("click", () => {
+    trace = null; const names = ["ana", "bia", "caio", "duda", "eva", "fabio", "gabi", "hugo", "ivo", "joao", "lia", "rui"], ufs = ["SP", "RJ", "MG", "BA", "PR", "RS", "SC", "PE", "AM", "GO", "PA", "CE"];
+    let flushes = 0;
+    for (let i = 0; i < 8; i++) if (write("user:" + names[Math.floor(Math.random() * names.length)], ufs[Math.floor(Math.random() * ufs.length)])) flushes++;
+    say("ok", `8 escritas, ${flushes} flush(es). Agora há ${tables.length} SSTables.`);
+    render();
+  });
+  $("walBtn").addEventListener("click", (e) => { walOn = !walOn; if (!walOn) wal = []; e.currentTarget.setAttribute("aria-pressed", String(walOn)); e.currentTarget.textContent = walOn ? "WAL ligado" : "WAL desligado"; trace = null; say(walOn ? "idle" : "warn", walOn ? "WAL ligado: as próximas escritas sobrevivem a um crash." : "WAL desligado: o que estiver só na memtable se perde num crash."); render(); });
+  $("crash").addEventListener("click", () => {
+    trace = null; const lost = mem.size;
+    mem = new Map();
+    if (walOn) { wal.forEach(e => mem.set(e.key, e)); say("ok", `Crash! A memtable (${lost} entrada${lost === 1 ? "" : "s"}) sumiu da memória. Na volta, o WAL foi reaplicado: <b>${mem.size} recuperadas</b>. As SSTables nem foram afetadas: são imutáveis.`); }
+    else { pending = 0; say(lost ? "bad" : "idle", lost ? `Crash! A memtable sumiu e não havia WAL: <b>${lost} escritas perdidas</b>. Só o que já tinha virado SSTable sobreviveu.` : "Crash! A memtable estava vazia (acabou de haver um flush), então nada se perdeu. Escreva algo e tente de novo."); }
+    render();
+  });
+  $("reset").addEventListener("click", reset);
+  $("k").addEventListener("keydown", (e) => { if (e.key === "Enter") $("get").click(); });
+  reset();
+})();
+</script>
