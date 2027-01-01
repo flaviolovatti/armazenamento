@@ -637,7 +637,7 @@ filtro novo, inserindo "popular" sem parar: 8 cópias entram (2b = 8), a 9ª est
     <div class="case"><span class="who">RocksDB</span><h3>Por que um LSM prefere filtro estático</h3>
       <p>Cada arquivo SST é imutável, então o filtro dele nunca precisa de inserção nem remoção depois de pronto. O RocksDB usa <b>Bloom em blocos</b>, uma linha de cache por chave (cenário 5), e oferece o <b>Ribbon filter</b>, estático e mais econômico em bits, que custa mais CPU para construir. Cuckoo resolveria um problema que o SST não tem; o LSM em si está no <a href="../nivel-1/02-lsm-tree.html">exemplo 02</a>.</p></div>
     <div class="case"><span class="who">Padrão comum · dedup com janela</span><h3>"Já vi este evento?" com expiração</h3>
-      <p>Guardar IDs de eventos das últimas horas e removê-los quando expiram é o caso clássico para um filtro com remoção. Na prática, muitas equipes preferem <b>rotacionar filtros</b> por janela de tempo (um por hora, descarta o mais velho) e evitam a remoção, justamente pelo risco de remover o que não entrou (cenário 4). Dedup exato fica em <a href="https://flaviolovatti.github.io/system-design-learning/messaging/14-exactly-once.html">Exactly-once em mensageria (system-design-learning, 14)</a>.</p></div>
+      <p>Guardar IDs de eventos das últimas horas e removê-los quando expiram é o caso clássico para um filtro com remoção. Na prática, muitas equipes preferem <b>rotacionar filtros</b> por janela de tempo (um por hora, descarta o mais velho) e evitam a remoção, justamente pelo risco de remover o que não entrou (cenário 4). Dedup exato fica em <a href="https://flaviolovatti.github.io/mensageria-e-integracao/nivel-2/07-exactly-once.html">Exactly-once em mensageria (mensageria-e-integracao, 07)</a>.</p></div>
   </div>
 </section>
 
@@ -742,7 +742,7 @@ filtro novo, inserindo "popular" sem parar: 8 cópias entram (2b = 8), a 9ª est
     <p class="fu"><b>Follow-up:</b> e o memtable? Ele muda, mas mora em memória e já é uma estrutura de busca: um filtro ali raramente compensa.</p>
     <p class="pit"><b>Erro comum:</b> escolher o cuckoo por "suportar remoção" num lugar em que nada é removido.</p></details>
   <details><summary>Como compartilhar um filtro entre vários serviços?</summary>
-    <p>Ou centraliza (um Redis com RedisBloom, uma ida pela rede por consulta), ou distribui cópias somente leitura geradas de uma fonte (o filtro serializado é só um array e seus parâmetros). Com escrita em vários lugares, particione por chave para que cada chave tenha um dono, como em <a href="https://flaviolovatti.github.io/system-design-learning/partitioning/04-consistent-hashing.html">Consistent hashing (system-design-learning, 04)</a>.</p>
+    <p>Ou centraliza (um Redis com RedisBloom, uma ida pela rede por consulta), ou distribui cópias somente leitura geradas de uma fonte (o filtro serializado é só um array e seus parâmetros). Com escrita em vários lugares, particione por chave para que cada chave tenha um dono, como em <a href="https://flaviolovatti.github.io/replicacao-e-particionamento/nivel-1/01-consistent-hashing.html">Consistent hashing (replicacao-e-particionamento, 01)</a>.</p>
     <p class="fu"><b>Follow-up:</b> dá para juntar dois cuckoo filters? Não de forma simples: os mesmos buckets podem transbordar. Bloom com o mesmo tamanho e hash junta com OR.</p>
     <p class="pit"><b>Erro comum:</b> mandar cópias com hash ou semente diferentes entre versões do serviço.</p></details>
   <details><summary>Um atacante consegue piorar o seu filtro?</summary>

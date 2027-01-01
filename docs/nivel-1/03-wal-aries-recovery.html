@@ -620,7 +620,7 @@ pre.trace { max-height: 420px; overflow: auto; }
   <div class="notes">
     <div class="note"><h3>Pouca escrita, RPO grande</h3><p>A 50 KB/s, um segmento leva 5,3 minutos para encher, e o que está nele só existe no servidor. O timeout de 60 s fecha o segmento antes, mas cada arquivo tem 16 MB mesmo quase vazio: 23,0 GB por dia contra 4,3 GB.</p></div>
     <div class="note"><h3>Muita escrita, PITR longo</h3><p>A 20 MB/s, recuperar até um instante exige reproduzir até 1,7 TB de WAL: 4,8 h na premissa. Backup base mais frequente encurta o PITR, não o RPO.</p></div>
-    <div class="note"><h3>Réplica por streaming</h3><p>Manda o WAL registro a registro, sem esperar o segmento: o RPO passa a ser o atraso da réplica. Com replicação síncrona, o commit espera a réplica confirmar e o RPO vai a zero, ao custo de latência. Quóruns e réplicas estão em <a href="https://flaviolovatti.github.io/system-design-learning/partitioning/10-quorum-replication.html">Replicação com quórum (system-design-learning, 10)</a>.</p></div>
+    <div class="note"><h3>Réplica por streaming</h3><p>Manda o WAL registro a registro, sem esperar o segmento: o RPO passa a ser o atraso da réplica. Com replicação síncrona, o commit espera a réplica confirmar e o RPO vai a zero, ao custo de latência. Quóruns e réplicas estão em <a href="https://flaviolovatti.github.io/replicacao-e-particionamento/nivel-2/05-quorum-replication.html">Replicação com quórum (replicacao-e-particionamento, 05)</a>.</p></div>
   </div>
 </section>
 

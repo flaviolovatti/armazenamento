@@ -505,14 +505,14 @@ table.cfg td.param code { overflow-wrap: normal; }
     <div class="case"><span class="who">CockroachDB · Spanner</span><h3>Serializável por padrão em banco distribuído</h3>
       <p><b>Problema:</b> com dados espalhados em vários nós, anomalias de isolamento se somam às de replicação.</p>
       <p><b>Escolha:</b> o CockroachDB usa MVCC com timestamps e SERIALIZABLE como padrão; o cliente recebe erros de retry (<code>40001</code>) e deve refazer a transação. O Spanner vai além, com consistência externa baseada em relógios com incerteza limitada.</p>
-      <p><b>Trade-off:</b> menos bugs de concorrência no código, mais retries sob disputa, como os 45 do cenário 4. A parte distribuída está em <a href="https://flaviolovatti.github.io/system-design-learning/partitioning/54-consistency-models.html">Modelos de consistência na prática (system-design-learning, 54)</a> e o commit entre nós em <a href="https://flaviolovatti.github.io/system-design-learning/messaging/20-two-phase-commit.html">Two-phase commit (system-design-learning, 20)</a>.</p></div>
+      <p><b>Trade-off:</b> menos bugs de concorrência no código, mais retries sob disputa, como os 45 do cenário 4. A parte distribuída está em <a href="https://flaviolovatti.github.io/consenso-e-coordenacao/nivel-1/02-consistency-models.html">Modelos de consistência na prática (consenso-e-coordenacao, 02)</a> e o commit entre nós em <a href="https://flaviolovatti.github.io/mensageria-e-integracao/nivel-4/14-two-phase-commit.html">Two-phase commit (mensageria-e-integracao, 14)</a>.</p></div>
   </div>
 </section>
 
 <section aria-labelledby="cfg-h">
   <span class="eyebrow">Ferramentas</span>
   <h2 id="cfg-h">Tecnologias e configurações que importam</h2>
-  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. O timeout de transação ociosa do Postgres está em <a href="https://flaviolovatti.github.io/system-design-learning/traffic/69-connection-pooling.html">Connection pooling e head-of-line blocking (system-design-learning, 69)</a>.</p>
+  <p>Os parâmetros abaixo mudam diretamente o comportamento estudado nesta página. Os valores padrão estão indicados só onde são estáveis e bem documentados; versões mudam, então confira a documentação da versão que você usa. O timeout de transação ociosa do Postgres está em <a href="https://flaviolovatti.github.io/trafego-e-cache/nivel-1/03-connection-pooling.html">Connection pooling e head-of-line blocking (trafego-e-cache, 03)</a>.</p>
   <p class="hint">No celular, a tabela rola para o lado dentro do quadro.</p>
   <div class="table-wrap"><table class="cfg">
     <thead><tr><th>ferramenta</th><th>parâmetro</th><th>efeito</th><th>padrão</th><th>armadilha comum</th></tr></thead>
@@ -540,7 +540,7 @@ table.cfg td.param code { overflow-wrap: normal; }
   <span class="eyebrow">Operação</span>
   <h2 id="ops-h">Em produção</h2>
   <div class="notes">
-    <div class="note"><h3>Retry é parte da transação</h3><p>Em REPEATABLE READ ou SERIALIZABLE, refazer não é exceção: é o caminho normal sob disputa (45 retentativas no cenário 4). Refaça o bloco inteiro, com limite e backoff como em <a href="https://flaviolovatti.github.io/system-design-learning/resilience/08-retry-backoff.html">Retry com backoff (system-design-learning, 08)</a>, e sem efeitos externos dentro dele.</p></div>
+    <div class="note"><h3>Retry é parte da transação</h3><p>Em REPEATABLE READ ou SERIALIZABLE, refazer não é exceção: é o caminho normal sob disputa (45 retentativas no cenário 4). Refaça o bloco inteiro, com limite e backoff como em <a href="https://flaviolovatti.github.io/resiliencia/nivel-2/05-retry-backoff.html">Retry com backoff (resiliencia, 05)</a>, e sem efeitos externos dentro dele.</p></div>
     <div class="note"><h3>Vigie a transação mais velha</h3><p>A idade da transação aberta mais antiga (<code>xact_start</code> no <code>pg_stat_activity</code>, history list length no InnoDB) explica inchaço, vacuum que não limpa e réplica atrasada. Alerte em minutos, não em horas.</p></div>
     <div class="note"><h3>Inchaço e a volta do contador</h3><p>Acompanhe tuplas mortas por tabela e <code>age(datfrozenxid)</code> por banco. Tabelas quentes merecem autovacuum mais agressivo por tabela, em vez de um ajuste global.</p></div>
     <div class="note"><h3>Nível por operação</h3><p>A maior parte do sistema fica bem em READ COMMITTED com <code>v = v + 1</code> e <code>FOR UPDATE</code> pontuais. Suba para SERIALIZABLE só nos fluxos com regra de várias linhas (agenda, estoque, plantão) e meça a taxa de <code>40001</code>.</p></div>
@@ -563,7 +563,7 @@ table.cfg td.param code { overflow-wrap: normal; }
     <p class="fu"><b>Follow-up:</b> "Isso vale para todo banco?" Não: o MySQL tem outro RR, o Oracle chama snapshot de SERIALIZABLE e o SQL Server só usa versões se a opção estiver ligada.</p>
     <p class="pit"><b>Erro comum:</b> recitar a tabela ANSI como se descrevesse o banco que você usa. Ela nem menciona lost update e write skew.</p></details>
   <details><summary>Como evitar lost update?</summary>
-    <p>No cenário 4, 10 clientes somando 1 com "ler e depois gravar" em READ COMMITTED terminam em 101: 9 somas perdidas. As saídas: operação atômica no banco (<code>UPDATE … SET v = v + 1</code>, 110 em 12 rodadas), travar antes de ler (<code>SELECT … FOR UPDATE</code>, 110 em 21 rodadas), concorrência otimista com versão (<code>WHERE versao = :lida</code>, como em <a href="https://flaviolovatti.github.io/system-design-learning/messaging/16-cqrs-event-sourcing.html">CQRS e event sourcing (system-design-learning, 16)</a>) ou um nível que detecta e refazer (110, com 45 retentativas).</p>
+    <p>No cenário 4, 10 clientes somando 1 com "ler e depois gravar" em READ COMMITTED terminam em 101: 9 somas perdidas. As saídas: operação atômica no banco (<code>UPDATE … SET v = v + 1</code>, 110 em 12 rodadas), travar antes de ler (<code>SELECT … FOR UPDATE</code>, 110 em 21 rodadas), concorrência otimista com versão (<code>WHERE versao = :lida</code>, como em <a href="https://flaviolovatti.github.io/mensageria-e-integracao/nivel-4/15-cqrs-event-sourcing.html">CQRS e event sourcing (mensageria-e-integracao, 15)</a>) ou um nível que detecta e refazer (110, com 45 retentativas).</p>
     <p class="fu"><b>Follow-up:</b> "Qual é a mais barata?" A atômica: uma ida ao banco, sem espera longa e sem retry. Só serve quando o novo valor dá para calcular no próprio SQL.</p>
     <p class="pit"><b>Erro comum:</b> pôr a lógica no ORM (carrega, muda o campo, salva) e achar que a transação protege. Em READ COMMITTED, não protege.</p></details>
   <details><summary>Por que uma transação longa é um problema num banco MVCC?</summary>
@@ -613,7 +613,7 @@ table.cfg td.param code { overflow-wrap: normal; }
   <details><summary>Depois de ligar SERIALIZABLE, os erros 40001 subiram para 5%. E agora?</summary>
     <p>Primeiro, confirmar que todo erro é refeito automaticamente; 5% com retry pode ser aceitável. Depois, reduzir a disputa: transações mais curtas, ler só o necessário (menos locks de predicado), índices nas colunas filtradas para evitar promoção a lock de página, relatórios como <code>READ ONLY DEFERRABLE</code> e, para os fluxos simples, voltar a READ COMMITTED com operações atômicas.</p>
     <p class="fu"><b>Follow-up:</b> "Como saber se são conflitos reais?" Com logs da mensagem de erro e das transações envolvidas; muitos aborts com promoções de lock indicam falsos positivos, não disputa real.</p>
-    <p class="pit"><b>Erro comum:</b> aumentar o número de retries sem limite: sob disputa, isso multiplica a carga, como as tempestades de retry de <a href="https://flaviolovatti.github.io/system-design-learning/resilience/08-retry-backoff.html">Retry com backoff (system-design-learning, 08)</a>.</p></details>
+    <p class="pit"><b>Erro comum:</b> aumentar o número de retries sem limite: sob disputa, isso multiplica a carga, como as tempestades de retry de <a href="https://flaviolovatti.github.io/resiliencia/nivel-2/05-retry-backoff.html">Retry com backoff (resiliencia, 05)</a>.</p></details>
 </section>
 
 <section aria-labelledby="run-h">

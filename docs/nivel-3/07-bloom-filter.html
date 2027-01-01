@@ -570,10 +570,10 @@ table.cfg td.param code { overflow-wrap: normal; }
       <p><b>Trade-off:</b> o filtro esconde pouco: com vários filtros do mesmo cliente, a interseção dos "talvez" revela o conjunto. E quem monta o filtro dita o custo de quem o consulta.</p></div>
     <div class="case"><span class="who">Parquet · data lakes</span><h3>Pular blocos inteiros num arquivo colunar</h3>
       <p><b>Problema:</b> uma consulta <code>WHERE id = 'x'</code> em arquivos colunares grandes; estatísticas de mínimo e máximo não ajudam quando os valores são aleatórios.</p>
-      <p><b>Escolha:</b> o formato aceita um filtro opcional por coluna e por grupo de linhas, para pular grupos que certamente não têm o valor. Ver o <a href="https://flaviolovatti.github.io/system-design-learning/dataprocessing/44-columnar-storage.html">Armazenamento colunar e compressão (system-design-learning, 44)</a>.</p>
+      <p><b>Escolha:</b> o formato aceita um filtro opcional por coluna e por grupo de linhas, para pular grupos que certamente não têm o valor. Ver o <a href="https://flaviolovatti.github.io/processamento-de-dados/nivel-2/03-columnar-storage.html">Armazenamento colunar e compressão (processamento-de-dados, 03)</a>.</p>
       <p><b>Trade-off:</b> vale para colunas de alta cardinalidade e consultas de igualdade; em colunas com poucos valores, o dicionário já resolve e o filtro só ocupa espaço.</p></div>
   </div>
-  <p class="hint">Guardar no cache de uma CDN só o que aparece pela segunda vez é outro uso clássico; está em <a href="https://flaviolovatti.github.io/system-design-learning/caching/76-tinylfu.html">W-TinyLFU e admissão de cache (system-design-learning, 76)</a>. Contagem aproximada (HyperLogLog, Count-Min) fica no <a href="09-hyperloglog-count-min.html">exemplo 09</a>.</p>
+  <p class="hint">Guardar no cache de uma CDN só o que aparece pela segunda vez é outro uso clássico; está em <a href="https://flaviolovatti.github.io/trafego-e-cache/nivel-2/05-tinylfu.html">W-TinyLFU e admissão de cache (trafego-e-cache, 05)</a>. Contagem aproximada (HyperLogLog, Count-Min) fica no <a href="09-hyperloglog-count-min.html">exemplo 09</a>.</p>
 </section>
 
 <section aria-labelledby="cfg-h">

@@ -617,7 +617,7 @@ data[j] = combine(inv[j], src, size);</pre>
     <p class="pit"><b>Erro comum:</b> dimensionar a rede pelo tráfego de usuário e esquecer que o pior dia (vários discos para reparar) é o que define a banda necessária.</p></details>
   <details><summary>Por que a leitura com EC tem cauda pior, e como cortar?</summary>
     <p>A leitura espera k nós, então espera o mais lento deles: no cenário 7, pedir os 10 de dados dá p99 de 280,0 ms. Pedir 12 e usar os 10 primeiros derruba para 9,7 ms, ao custo de 20% mais leituras.</p>
-    <p class="fu"><b>Follow-up:</b> "E se um nó estiver fora?" A leitura degradada pede 11 e decodifica com paridade: a latência fica igual (280,2 ms de p99 pedindo 11), o custo extra é CPU. A técnica de pedir a mais é a mesma da <a href="https://flaviolovatti.github.io/system-design-learning/traffic/53-tail-latency.html">Latência de cauda em escala (system-design-learning, 53)</a>.</p>
+    <p class="fu"><b>Follow-up:</b> "E se um nó estiver fora?" A leitura degradada pede 11 e decodifica com paridade: a latência fica igual (280,2 ms de p99 pedindo 11), o custo extra é CPU. A técnica de pedir a mais é a mesma da <a href="https://flaviolovatti.github.io/concorrencia-e-desempenho/nivel-3/07-tail-latency.html">Latência de cauda em escala (concorrencia-e-desempenho, 07)</a>.</p>
     <p class="pit"><b>Erro comum:</b> medir a média e concluir que EC "não muda a latência".</p></details>
   <details><summary>Como escolher k e m?</summary>
     <p>m pelo número de falhas simultâneas a aguentar (e, com o tempo de reparo, pela durabilidade). k pelo espaço, (k + m)/k, sabendo que k maior faz cada leitura e cada reparo tocarem mais nós. E k + m precisa caber em domínios de falha distintos.</p>

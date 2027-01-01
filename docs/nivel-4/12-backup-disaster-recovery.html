@@ -321,7 +321,7 @@ Map&lt;Integer, String&gt; s = <span class="k">new</span> HashMap&lt;&gt;(base.s
 }</pre>
     </div>
     <div class="notes" style="grid-template-columns:minmax(0,1fr)">
-      <div class="note"><h3>Point-in-time recovery</h3><p>A cópia diária sozinha devolve a tabela de 00:00 e perde as 14 h do dia. Com o WAL arquivado, dá para parar a reaplicação em 13:59:59, 1 s antes do erro. É o mesmo log da LSM (<a href="../nivel-1/02-lsm-tree.html">02</a>), da replicação (<a href="https://flaviolovatti.github.io/system-design-learning/partitioning/27-leader-follower-replication.html">Replicação líder-seguidor (system-design-learning, 27)</a>) e do CDC (<a href="https://flaviolovatti.github.io/system-design-learning/dataprocessing/38-change-data-capture.html">Change data capture (CDC) (system-design-learning, 38)</a>).</p></div>
+      <div class="note"><h3>Point-in-time recovery</h3><p>A cópia diária sozinha devolve a tabela de 00:00 e perde as 14 h do dia. Com o WAL arquivado, dá para parar a reaplicação em 13:59:59, 1 s antes do erro. É o mesmo log da LSM (<a href="../nivel-1/02-lsm-tree.html">02</a>), da replicação (<a href="https://flaviolovatti.github.io/replicacao-e-particionamento/nivel-2/04-leader-follower-replication.html">Replicação líder-seguidor (replicacao-e-particionamento, 04)</a>) e do CDC (<a href="https://flaviolovatti.github.io/processamento-de-dados/nivel-3/05-change-data-capture.html">Change data capture (CDC) (processamento-de-dados, 05)</a>).</p></div>
       <div class="note"><h3>Pular só o erro</h3><p>Restaurar até antes do DELETE perde os 15 min seguintes (901 escritas). Reaplicar o log inteiro, pulando só o DELETE, perde nada. Funciona aqui porque as escritas posteriores não dependiam das linhas apagadas; no mundo real, isso precisa ser conferido.</p></div>
       <div class="note"><h3>Incremental</h3><p>Em 7 dias, cópias completas diárias guardam 394.861 linhas; uma semanal + incrementais diárias, 308.105. O incremental economiza espaço, mas a restauração precisa da completa e de todas as incrementais depois dela, e uma corrompida quebra a cadeia.</p></div>
     </div>
@@ -452,7 +452,7 @@ Map&lt;Integer, String&gt; s = <span class="k">new</span> HashMap&lt;&gt;(base.s
       </table>
     </div>
     <div class="notes" style="grid-template-columns:minmax(0,1fr)">
-      <div class="note"><h3>Consistentes sozinhos, não juntos</h3><p>Cada backup é um retrato fiel do seu banco, mas de instantes diferentes. Restaurados juntos, aparecem 901 pagamentos de pedidos que não existem. Restaurar todos até o mesmo instante resolve quase tudo; o que sobra (relógios, eventos ainda em fila) pede reconciliação, como a de <a href="https://flaviolovatti.github.io/system-design-learning/casestudies/41-payment-system.html">Sistema de pagamentos (system-design-learning, 41)</a>.</p></div>
+      <div class="note"><h3>Consistentes sozinhos, não juntos</h3><p>Cada backup é um retrato fiel do seu banco, mas de instantes diferentes. Restaurados juntos, aparecem 901 pagamentos de pedidos que não existem. Restaurar todos até o mesmo instante resolve quase tudo; o que sobra (relógios, eventos ainda em fila) pede reconciliação, como a de <a href="https://flaviolovatti.github.io/pagamentos-e-bancos/nivel-3/08-payment-system.html">Sistema de pagamentos (pagamentos-e-bancos, 08)</a>.</p></div>
     </div>
   </div>
 </section>
@@ -467,7 +467,7 @@ Map&lt;Integer, String&gt; s = <span class="k">new</span> HashMap&lt;&gt;(base.s
         <tr><td>Backup frio: só cópias em outra região</td><td>+5%</td><td>até 24 h</td><td>5 h 01 min</td></tr>
         <tr><td>Pilot light: banco replicando, aplicação desligada</td><td>+15%</td><td>≤ 1 min (WAL)</td><td>40 min</td></tr>
         <tr><td>Warm standby: tudo rodando em tamanho menor</td><td>+50%</td><td>segundos</td><td>15 min</td></tr>
-        <tr class="us"><td>Ativo-ativo (<a href="https://flaviolovatti.github.io/system-design-learning/partitioning/62-multi-region.html">Multi-região ativo-ativo (system-design-learning, 62)</a>)</td><td>+100%</td><td>~0</td><td>1 min</td></tr>
+        <tr class="us"><td>Ativo-ativo (<a href="https://flaviolovatti.github.io/replicacao-e-particionamento/nivel-3/10-multi-region.html">Multi-região ativo-ativo (replicacao-e-particionamento, 10)</a>)</td><td>+100%</td><td>~0</td><td>1 min</td></tr>
       </tbody>
     </table>
   </div>
@@ -530,7 +530,7 @@ Map&lt;Integer, String&gt; s = <span class="k">new</span> HashMap&lt;&gt;(base.s
       <tr><td>qualquer um</td><td class="param">chave de criptografia do backup (KMS)</td><td>quem consegue abrir a cópia</td><td>—</td><td>guardar a chave só na região ou na conta que caiu: o backup sobrevive e ninguém consegue ler</td></tr>
     </tbody>
   </table></div>
-  <p>Como cifrar com uma chave por registro, embrulhada por uma chave mestra versionada, e trocar a chave mestra sem cifrar os dados de novo está no <a href="https://flaviolovatti.github.io/security-learning/chaves/04-envelope-encryption.html">Segredos e chaves: envelope encryption (security-learning, 04)</a>.</p>
+  <p>Como cifrar com uma chave por registro, embrulhada por uma chave mestra versionada, e trocar a chave mestra sem cifrar os dados de novo está no <a href="https://flaviolovatti.github.io/seguranca/nivel-3/07-envelope-encryption.html">Segredos e chaves: envelope encryption (seguranca, 07)</a>.</p>
 </section>
 
 <section aria-labelledby="prod-h">
@@ -541,8 +541,8 @@ Map&lt;Integer, String&gt; s = <span class="k">new</span> HashMap&lt;&gt;(base.s
     <div class="note"><h3>Outra credencial, outra conta</h3><p>A credencial que escreve o backup não deve conseguir apagá-lo. Cofre em outra conta, com retenção travada (<a href="10-object-storage.html">Object Lock, exemplo 58</a>): é o que sobrevive ao ransomware do cenário 3.</p></div>
     <div class="note"><h3>Restauração automática todo dia</h3><p>Restaurar numa máquina descartável, conferir contagens e consultas conhecidas, e registrar quanto levou. Esse tempo é o RTO de verdade, não o da planilha (cenário 6: de 61,3% para 0,5% de desastres com a última cópia ruim).</p></div>
     <div class="note"><h3>Alerte pela idade</h3><p>Idade do último backup restaurado com sucesso e do último segmento de WAL arquivado, não "o job terminou". No caso GitLab, o job existia; o alerta que deveria avisar da falha não chegava.</p></div>
-    <div class="note"><h3>Ensaie o DR inteiro</h3><p>Banco é só uma parte: DNS, segredos, chaves de criptografia, imagens de contêiner e o runbook também precisam existir na outra região. Um ensaio com quem está de plantão mostra o que falta (multirregião: <a href="https://flaviolovatti.github.io/system-design-learning/partitioning/62-multi-region.html">Multi-região ativo-ativo (system-design-learning, 62)</a>).</p></div>
-    <div class="note"><h3>Retenção e dados pessoais</h3><p>Retenção maior que o tempo de perceber um erro silencioso (cenário 4), mas backups também guardam dados que um cliente pediu para apagar. Uma saída é cifrar por titular e descartar a chave (crypto-shredding: <a href="https://flaviolovatti.github.io/system-design-learning/messaging/16-cqrs-event-sourcing.html">CQRS e event sourcing (system-design-learning, 16)</a>).</p></div>
+    <div class="note"><h3>Ensaie o DR inteiro</h3><p>Banco é só uma parte: DNS, segredos, chaves de criptografia, imagens de contêiner e o runbook também precisam existir na outra região. Um ensaio com quem está de plantão mostra o que falta (multirregião: <a href="https://flaviolovatti.github.io/replicacao-e-particionamento/nivel-3/10-multi-region.html">Multi-região ativo-ativo (replicacao-e-particionamento, 10)</a>).</p></div>
+    <div class="note"><h3>Retenção e dados pessoais</h3><p>Retenção maior que o tempo de perceber um erro silencioso (cenário 4), mas backups também guardam dados que um cliente pediu para apagar. Uma saída é cifrar por titular e descartar a chave (crypto-shredding: <a href="https://flaviolovatti.github.io/mensageria-e-integracao/nivel-4/15-cqrs-event-sourcing.html">CQRS e event sourcing (mensageria-e-integracao, 15)</a>).</p></div>
   </div>
 </section>
 
@@ -586,7 +586,7 @@ Map&lt;Integer, String&gt; s = <span class="k">new</span> HashMap&lt;&gt;(base.s
     <p class="fu"><b>Follow-up:</b> "Volta tudo para o dia 2?" Não: isso apaga 468.000 escritas boas. A cópia antiga serve para consertar só os registros errados (788 voltam, 1.378 ficam para conferência manual).</p>
     <p class="pit"><b>Erro comum:</b> escolher retenção pelo custo do armazenamento, sem olhar quanto tempo os erros levam para aparecer.</p></details>
   <details><summary>Como fazer backup consistente de vários serviços?</summary>
-    <p>Cada banco tem seu backup, mas de instantes diferentes (cenário 7: 901 pagamentos órfãos). Restaurar todos por PITR até o mesmo instante resolve quase tudo; o que sobra (relógios, mensagens em voo) pede reconciliação, como em <a href="https://flaviolovatti.github.io/system-design-learning/casestudies/41-payment-system.html">Sistema de pagamentos (system-design-learning, 41)</a>.</p>
+    <p>Cada banco tem seu backup, mas de instantes diferentes (cenário 7: 901 pagamentos órfãos). Restaurar todos por PITR até o mesmo instante resolve quase tudo; o que sobra (relógios, mensagens em voo) pede reconciliação, como em <a href="https://flaviolovatti.github.io/pagamentos-e-bancos/nivel-3/08-payment-system.html">Sistema de pagamentos (pagamentos-e-bancos, 08)</a>.</p>
     <p class="fu"><b>Follow-up:</b> "E o relógio?" Um serviço 1 min atrasado ainda deixa 2 órfãos: o "mesmo instante" depende de NTP ou de uma posição no log.</p>
     <p class="pit"><b>Erro comum:</b> restaurar só o serviço que quebrou e deixar os outros apontando para dados que não existem mais.</p></details>
   <details><summary>Backup e restauração, pilot light, warm standby ou ativo-ativo?</summary>
